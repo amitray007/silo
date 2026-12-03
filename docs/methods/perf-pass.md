@@ -34,6 +34,17 @@ Reader totals use the fixed weights in `scripts/perf/workloads.mjs`. These
 weights describe the synthetic workload. Production traffic can have a different mix.
 Raw timings, weights, output hashes, runtime and commit IDs are in the JSON file.
 
+To measure Reader extraction alone, use the same database and four Reader workloads.
+This command compares the previous PR head with its replacement. Each checkout
+gets seven timed repetitions per workload in each of six alternating rounds.
+The burst workload starts four medium articles at once.
+
+```sh
+~/bin/heavy node scripts/perf/bench.mjs run \
+  --checkout "before=$PREVIOUS" --checkout "after=$FINAL" --database-url "$PERF_DB" \
+  --only '^reader[.]' --rounds 6 --reps 7 --out /tmp/silo-reader.json
+```
+
 For the browser control, build `@silo/web` in each checkout and install the
 baseline checkout's pinned Chromium with
 `pnpm --filter @silo/worker exec playwright-core install chromium`. Then run:

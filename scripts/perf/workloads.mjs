@@ -54,13 +54,12 @@ const mcp = (id, weight, rpcs, check) => ({
   rpcs: [].concat(rpcs),
   check,
 });
-const reader = (id, weight, size, maxReps, extra = {}) => ({
+const reader = (id, weight, size, extra = {}) => ({
   id,
   kind: 'reader',
   group: 'reader',
   weight,
   size,
-  maxReps,
   ...extra,
 });
 
@@ -212,9 +211,9 @@ export function buildWorkloads(expected, encodeSearchCursor) {
       concurrent: 12,
       maxReps: 2,
     }),
-    reader('reader.small', 2, 'small', 3),
-    reader('reader.medium', 1, 'medium', 2),
-    reader('reader.large', 0.25, 'large', 2),
-    reader('reader.medium_burst', 0.5, 'medium', 2, { burst: 4 }),
+    reader('reader.small', 2, 'small'),
+    reader('reader.medium', 1, 'medium'),
+    reader('reader.large', 0.25, 'large'),
+    reader('reader.medium_burst', 0.5, 'medium', { burst: 4 }),
   ];
 }

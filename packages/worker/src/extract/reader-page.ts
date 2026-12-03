@@ -2,10 +2,17 @@ import { detectSource, type ReaderContent } from '@silo/core/capture';
 import { Defuddle } from 'defuddle/node';
 import { JSDOM, VirtualConsole } from 'jsdom';
 import { parseHTML } from 'linkedom';
+import {
+  type DefaultTreeAdapterTypes,
+  defaultTreeAdapter,
+  html,
+  parseFragment,
+  serialize,
+} from 'parse5';
 import { paywallDeclared } from './access.js';
 import { prepareBoxSpacing } from './box-spacing.js';
 import { isChallengePage } from './challenge-page.js';
-import { prepareCodeEditors, restoreCodeEditors } from './code-editors.js';
+import { type EditorCode, prepareCodeEditors, restoreCodeEditors } from './code-editors.js';
 import { recoverEmbeddedJson } from './embedded-json.js';
 import { FULL_TEXT_THRESHOLD } from './extract-constants.js';
 import { sanitizeReaderContent } from './reader-content.js';
@@ -71,14 +78,68 @@ export async function extractPageContent(
   }
 }
 
+const PLAIN_TAGS = new Set(
+  'a abbr article b blockquote br caption cite code col colgroup dd del div dl dt em figcaption figure h1 h2 h3 h4 h5 h6 hr i img ins kbd li mark ol p pre q s samp section small span strong sub sup table tbody td tfoot th thead time tr u ul'.split(
+    ' ',
+  ),
+);
+// Rich-block markers, custom element options and namespaced attributes stay on jsdom.
+const PLAIN_ATTRIBUTES = new Set(
+  'alt class colspan datetime decoding dir height href id lang loading reversed rowspan scope src srcset start style title width'.split(
+    ' ',
+  ),
+);
+
+function isPlainArticleNode(node: DefaultTreeAdapterTypes.ChildNode, depth: number): boolean {
+  if (defaultTreeAdapter.isTextNode(node)) {
+    // The parser has already decoded character references in text.
+    return !/\$|\\[[(]/.test(node.value);
+  }
+  return (
+    depth < 64 &&
+    defaultTreeAdapter.isElementNode(node) &&
+    node.namespaceURI === html.NS.HTML &&
+    PLAIN_TAGS.has(node.tagName) &&
+    node.attrs.every(
+      ({ name, namespace, value }) =>
+        !namespace &&
+        (PLAIN_ATTRIBUTES.has(name) ||
+          (node.tagName === 'code' && name === 'data-lang' && value !== 'silo-gist')),
+    ) &&
+    node.childNodes.every((child) => isPlainArticleNode(child, depth + 1))
+  );
+}
+
+function plainArticleHtml(markup: string): string | undefined {
+  const context = defaultTreeAdapter.createElement('div', html.NS.HTML, []);
+  const options = { scriptingEnabled: false };
+  const fragment = parseFragment(context, markup, options);
+  if (!fragment.childNodes.every((node) => isPlainArticleNode(node, 0))) return undefined;
+  return serialize(fragment, options) === markup ? markup : undefined;
+}
+
+async function enrichArticleHtml(
+  document: Document,
+  markup: string,
+  codeEditors: Map<string, EditorCode>,
+): Promise<string> {
+  const rich = document.createElement('div');
+  rich.innerHTML = markup;
+  restoreCodeEditors(rich, codeEditors);
+  restoreCodeEditors(document, codeEditors);
+  await enrichRichBlocks(rich);
+  return rich.innerHTML;
+}
+
 async function extractDocument(dom: JSDOM, url: string): Promise<PageContent> {
+  const source = dom.window.document;
   // jsdom repairs malformed HTML (notably the RFC's body/pre nesting). Defuddle's
   // selectors need linkedom; running directly on jsdom hits its selector limit.
   // Static DOMs use explicit visibility hints; jsdom's CSS cascade is too expensive here.
-  const codeEditors = prepareCodeEditors(dom.window.document, true, false);
-  prepareBoxSpacing(dom.window.document);
-  prepareGists(dom.window.document);
-  prepareCodeLanguages(dom.window.document);
+  const codeEditors = prepareCodeEditors(source, true, false);
+  prepareBoxSpacing(source);
+  prepareGists(source);
+  prepareCodeLanguages(source);
   const { document } = parseHTML(dom.serialize());
   Object.defineProperty(document, 'URL', { value: url, configurable: true });
   Object.defineProperty(document, 'styleSheets', { value: [] });
@@ -95,23 +156,20 @@ async function extractDocument(dom: JSDOM, url: string): Promise<PageContent> {
       throw new Error('Reader network access is disabled');
     },
   });
-  const rich = dom.window.document.createElement('div');
-  rich.innerHTML = article.content;
-  restoreCodeEditors(rich, codeEditors);
-  restoreCodeEditors(dom.window.document, codeEditors);
-  await enrichRichBlocks(rich);
-  const reader = sanitizeReaderContent(rich.innerHTML, url, dom);
+  const plainHtml = codeEditors.size === 0 ? plainArticleHtml(article.content) : undefined;
+  const richHtml = plainHtml ?? (await enrichArticleHtml(source, article.content, codeEditors));
+  const reader = sanitizeReaderContent(richHtml, url, dom);
   const result: PageContent = {};
   // Search text follows Defuddle's content, before the stored-HTML byte cap.
   const textContainer = document.createElement('div');
-  textContainer.innerHTML = rich.innerHTML;
+  textContainer.innerHTML = richHtml;
   const text = readerText(textContainer);
   if (text) result.text = text;
   if (reader) result.reader = reader;
   const defuddleText = result.text;
   applyRecovery(dom, url, result);
   // Embedded article recovery takes precedence over generic page text.
-  if (result.text === defuddleText) applyThinTextFallback(dom.window.document, result);
+  if (result.text === defuddleText) applyThinTextFallback(source, result);
   return result;
 }
 

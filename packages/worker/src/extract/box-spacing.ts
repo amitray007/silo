@@ -1,6 +1,6 @@
 /** Standalone so rendered capture can inject the same boundary repair into the page. */
 export function prepareBoxSpacing(document: Document, rendered = false): void {
-  const elements = [...document.querySelectorAll('*')];
+  const elements = document.querySelectorAll('*');
   if (elements.length > 20_000) return;
   const skip = 'pre, code, textarea, script, style';
   const containers = 'a, button, li, td, th, dt, dd, summary, label';
@@ -17,12 +17,13 @@ export function prepareBoxSpacing(document: Document, rendered = false): void {
   // Snapshot every style before inserting text: writes must not trigger repeated layout.
   const styles = new Map(
     rendered
-      ? elements.map((element) => [
-          element,
-          document.defaultView?.getComputedStyle(element).display,
-        ])
+      ? Array.from(
+          elements,
+          (element) => [element, document.defaultView?.getComputedStyle(element).display] as const,
+        )
       : [],
   );
+  const staticParents = new Map<Element, boolean>();
   const boundaries = new Map<Node, Set<Node | null>>();
   function boundary(parent: Node, left: Node | null, right: Node | null): void {
     if (!left || !right) return;
@@ -37,20 +38,29 @@ export function prepareBoxSpacing(document: Document, rendered = false): void {
     positions.add(right);
   }
   function isSeparate(element: Element, parent: Element): boolean {
-    const display = styles.get(element) ?? '';
-    const parentDisplay = styles.get(parent) ?? '';
-    return rendered
-      ? displays.has(display) || /^(inline-)?(flex|grid)$/.test(parentDisplay)
-      : tags.has(element.localName) && !!parent.closest(containers);
+    if (rendered)
+      return (
+        !element.closest(skip) &&
+        (displays.has(styles.get(element) ?? '') ||
+          /^(inline-)?(flex|grid)$/.test(styles.get(parent) ?? ''))
+      );
+    let allowed = staticParents.get(parent);
+    if (allowed === undefined) {
+      // Static block tags cannot themselves match the exclusion selector.
+      allowed = !!parent.closest(containers) && !parent.closest(skip);
+      staticParents.set(parent, allowed);
+    }
+    return allowed;
   }
   for (const element of elements) {
-    if (element.closest(skip)) continue;
+    if (!rendered && !tags.has(element.localName)) continue;
     const parent = element.parentElement;
     if (!parent) continue;
-    const separate = isSeparate(element, parent);
-    if (!separate) continue;
-    boundary(parent, element.previousSibling, element);
-    boundary(parent, element, element.nextSibling);
+    const left = element.previousSibling;
+    const right = element.nextSibling;
+    if ((!left && !right) || !isSeparate(element, parent)) continue;
+    boundary(parent, left, element);
+    boundary(parent, element, right);
   }
   // Bound once: jsdom's document named-property proxy rescans the whole document on every
   // property lookup after a DOM mutation, which makes a per-node lookup quadratic.

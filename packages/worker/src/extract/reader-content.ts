@@ -173,9 +173,18 @@ function httpUrl(raw: string | null, baseUrl: string, stripHash = false): string
   }
 }
 
-/** Measure each block once and remove the suffix that does not fit, keeping wrappers. */
-function capHtml(container: HTMLElement): void {
-  if (Buffer.byteLength(container.innerHTML) <= READER_HTML_MAX_BYTES) return;
+function readerSerializationRoot(body: HTMLBodyElement, document: Document): HTMLElement {
+  // A supplied XML document uses its own serializer, including namespace declarations.
+  if (document.contentType === 'text/html') return body;
+  const container = document.createElement('div');
+  while (body.firstChild) container.append(body.firstChild);
+  return container;
+}
+
+/** Serialize within the byte cap, removing trailing blocks while keeping wrappers. */
+function serializeCappedHtml(container: HTMLElement): string {
+  const html = container.innerHTML;
+  if (Buffer.byteLength(html) <= READER_HTML_MAX_BYTES) return html;
   let blocks = container;
   let budget = READER_HTML_MAX_BYTES;
   while (blocks.childNodes.length === 1 && blocks.firstElementChild) {
@@ -194,6 +203,7 @@ function capHtml(container: HTMLElement): void {
     }
     if (drop) block.remove();
   }
+  return container.innerHTML;
 }
 
 /** Inert jsdom only: no scripts, remote resources or publisher styles. */
@@ -240,7 +250,7 @@ export function sanitizeReaderContent(
       figure.append(anchor);
       node.replaceWith(figure);
     });
-    const fragment = purifier.sanitize(html, {
+    const body = purifier.sanitize(html, {
       ALLOWED_TAGS: [...READER_TAGS, 'iframe'],
       ALLOWED_ATTR: [
         'id',
@@ -267,13 +277,17 @@ export function sanitizeReaderContent(
       ],
       ALLOW_DATA_ATTR: false,
       ALLOW_ARIA_ATTR: false,
-      RETURN_DOM_FRAGMENT: true,
+      RETURN_DOM: true,
     });
-    splitEmbedParagraphs(fragment);
-    rewriteLinks(fragment, finalUrl);
-    openLongDetails(fragment);
+    const BodyElement: typeof HTMLBodyElement = dom.window.HTMLBodyElement;
+    if (!(body instanceof BodyElement)) {
+      throw new TypeError('Reader sanitization did not return an HTML body');
+    }
+    splitEmbedParagraphs(body);
+    rewriteLinks(body, finalUrl);
+    openLongDetails(body);
     let imageCount = 0;
-    for (const image of fragment.querySelectorAll('img')) {
+    for (const image of body.querySelectorAll('img')) {
       const src = httpUrl(image.getAttribute('src') ?? responsiveSource(image), finalUrl, true);
       image.removeAttribute('srcset');
       if (!src || !isReaderImageUrl(src) || imageCount >= 10_000) image.remove();
@@ -282,21 +296,20 @@ export function sanitizeReaderContent(
         imageCount++;
       }
     }
-    const container = dom.window.document.createElement('div');
-    container.append(fragment);
-    capHtml(container);
+    const container = readerSerializationRoot(body, dom.window.document);
+    const contentHtml = serializeCappedHtml(container);
     if (!container.textContent?.trim() && !container.querySelector('img')) return undefined;
     const contentImages = Array.from(container.querySelectorAll('img'), (image) => image.src);
-    return { contentHtml: container.innerHTML, contentImages };
+    return { contentHtml, contentImages };
   } finally {
     if (!existingDom) dom.window.close();
   }
 }
 
 /** Only recognized footnote IDs survive, with generated IDs outside publisher control. */
-function namespaceFootnotes(fragment: DocumentFragment): Map<string, string> {
+function namespaceFootnotes(body: HTMLBodyElement): Map<string, string> {
   const targets = new Map<string, string>();
-  for (const node of fragment.querySelectorAll('[id]')) {
+  for (const node of body.querySelectorAll('[id]')) {
     const id = node.getAttribute('id') ?? '';
     node.removeAttribute('id');
     if (!/^(?:fn|fnref):[\w.-]{1,128}$/.test(id) || targets.has(id)) continue;
@@ -307,9 +320,9 @@ function namespaceFootnotes(fragment: DocumentFragment): Map<string, string> {
   return targets;
 }
 
-function rewriteLinks(fragment: DocumentFragment, finalUrl: string): void {
-  const footnotes = namespaceFootnotes(fragment);
-  for (const anchor of fragment.querySelectorAll('a')) {
+function rewriteLinks(body: HTMLBodyElement, finalUrl: string): void {
+  const footnotes = namespaceFootnotes(body);
+  for (const anchor of body.querySelectorAll('a')) {
     const raw = anchor.getAttribute('href');
     const target = raw?.startsWith('#') ? footnotes.get(raw.slice(1)) : undefined;
     if (target) {
@@ -347,8 +360,8 @@ function validImageSize(value: string): boolean {
   return /^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= 4000;
 }
 
-function openLongDetails(fragment: DocumentFragment): void {
-  for (const details of fragment.querySelectorAll('details')) {
+function openLongDetails(body: HTMLBodyElement): void {
+  for (const details of body.querySelectorAll('details')) {
     const summaryLength = Array.from(details.querySelectorAll('summary')).reduce(
       (length, summary) => length + (summary.textContent?.length ?? 0),
       0,
@@ -359,8 +372,8 @@ function openLongDetails(fragment: DocumentFragment): void {
 }
 
 /** Lift embed figures out of paragraphs before HTML serialization reparses them. */
-function splitEmbedParagraphs(fragment: DocumentFragment): void {
-  for (const figure of fragment.querySelectorAll('p figure[data-silo-embed]')) {
+function splitEmbedParagraphs(body: HTMLBodyElement): void {
+  for (const figure of body.querySelectorAll('p figure[data-silo-embed]')) {
     const paragraph = figure.closest('p');
     if (!paragraph) continue;
     const range = paragraph.ownerDocument.createRange();

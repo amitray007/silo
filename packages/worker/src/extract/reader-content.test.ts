@@ -37,6 +37,37 @@ describe('Reader sanitizer', () => {
     expect(result?.contentImages).toEqual(['https://journal.example.org/images/photo.png']);
   });
 
+  it('serializes body children and resolves URLs against the final page URL', () => {
+    const result = sanitizeReaderContent(
+      '<html><head><base href="https://publisher.test/"></head><body id="fn:root">' +
+        '<a href="#fn:root">root</a><math><mi mathvariant="bold">x</mi></math>' +
+        '<img src="./photo.png#crop"></body></html>',
+      url,
+    );
+    expect(result).toEqual({
+      contentHtml:
+        '<a href="https://journal.example.org/articles/one#fn:root" target="_blank" rel="noopener noreferrer">root</a>' +
+        '<math><mi mathvariant="bold">x</mi></math>' +
+        '<img src="https://journal.example.org/articles/photo.png">',
+      contentImages: ['https://journal.example.org/articles/photo.png'],
+    });
+  });
+
+  it('fails when the parsed document has no body', () => {
+    expect(() => sanitizeReaderContent('<frameset></frameset>', url)).toThrow(TypeError);
+  });
+
+  it('preserves XML serialization when given an XML document', () => {
+    const dom = new JSDOM('<root/>', { contentType: 'application/xml' });
+    try {
+      expect(sanitizeReaderContent('<p>Text</p>', url, dom)?.contentHtml).toBe(
+        '<p xmlns="http://www.w3.org/1999/xhtml">Text</p>',
+      );
+    } finally {
+      dom.window.close();
+    }
+  });
+
   it('drops images the Reader schema rejects, so the payload always validates', () => {
     const result = sanitizeReaderContent(
       '<p>photos</p><img src="http://192.168.1.1/a.png"><img src="http://localhost/b.png"><img src="http://my_host.test/c.png"><img src="/ok.png">',

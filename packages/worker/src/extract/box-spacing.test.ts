@@ -37,6 +37,17 @@ describe('box boundary spacing', () => {
     expect(dom.window.document.querySelector('a')?.textContent).toBe('01Electricity47 lessons');
     dom.window.close();
   });
+
+  it('repairs nested card blocks while preserving blocks inside an excluded ancestor', () => {
+    const dom = new JSDOM(
+      '<ul><li><section>before<div>one</div><div>two</div>after</section><pre><span>before<div>one</div><div>two</div>after</span></pre></li></ul>',
+    );
+    const { document } = dom.window;
+    prepareBoxSpacing(document);
+    expect(document.querySelector('li section')?.textContent).toBe('before one two after');
+    expect(document.querySelector('li pre')?.textContent).toBe('beforeonetwoafter');
+    dom.window.close();
+  });
 });
 
 describe('box boundary spacing on large documents', () => {

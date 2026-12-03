@@ -1,7 +1,10 @@
 import { readFileSync } from 'node:fs';
 import * as defuddle from 'defuddle/node';
-import { describe, expect, it, vi } from 'vitest';
+import { JSDOM } from 'jsdom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { sanitizeReaderContent } from './reader-content.js';
 import { extractPageContent } from './reader-page.js';
+import * as richBlocks from './rich-blocks.js';
 
 describe('static Defuddle extraction', () => {
   it('keeps publisher scripts inert and does not fetch resources or async content', async () => {
@@ -28,6 +31,99 @@ describe('static Defuddle extraction', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('plain static article fast path', () => {
+  const url = 'https://journal.example.org/article';
+  const original = defuddle.Defuddle;
+
+  function useArticle(content: string) {
+    vi.spyOn(defuddle, 'Defuddle').mockImplementation(async (...args) => ({
+      ...(await original(...args)),
+      content,
+    }));
+    return vi.spyOn(richBlocks, 'enrichRichBlocks');
+  }
+
+  function detachedReader(content: string) {
+    const dom = new JSDOM('', { url });
+    try {
+      const div = dom.window.document.createElement('div');
+      div.innerHTML = content;
+      return sanitizeReaderContent(div.innerHTML, url, dom);
+    } finally {
+      dom.window.close();
+    }
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it('skips rich enrichment and matches output from the detached jsdom div', async () => {
+    const content =
+      '<article><h2>Notes &amp; examples</h2><p>Read <a href="/guide">the guide</a>.</p><pre><code data-lang="js">first\nsecond</code></pre><img src="/diagram.png" alt="Diagram"><table><tbody><tr><td>Cell</td></tr></tbody></table></article>';
+    const enrich = useArticle(content);
+    const result = await extractPageContent('<p>Publisher article.</p>', url);
+
+    expect(enrich).not.toHaveBeenCalled();
+    expect(result.reader).toEqual(detachedReader(content));
+    expect(result.reader?.contentImages).toEqual(['https://journal.example.org/diagram.png']);
+    expect(result.text).toBe('Notes & examplesRead the guide.\nfirst\nsecond\nCell');
+  });
+
+  it.each([
+    '<table><tr><td>Cell</td></tr></table>',
+    '<p title="a &lt; b">Content</p>',
+    '<pre>\n\nIndented\ncode</pre>',
+    '<svg><title>Foreign content</title><foreignObject><p>HTML</p></foreignObject></svg>',
+    '<math><mi>x</mi></math>',
+    '<p xmlns="https://example.org/namespace">Namespaced attribute</p>',
+    '<p is="special-paragraph">Customized tag</p>',
+    '<special-paragraph>Custom tag</special-paragraph>',
+    '<noscript><p>Fallback</p></noscript>',
+    '<form><input value="form control"></form><p>Text</p>',
+  ])('keeps jsdom normalization for %s', async (content) => {
+    const enrich = useArticle(content);
+    const result = await extractPageContent('<p>Publisher article.</p>', url);
+
+    expect(enrich).toHaveBeenCalledOnce();
+    expect(result.reader).toEqual(detachedReader(content));
+  });
+
+  it('uses the extracted article when the source also contains a search form', async () => {
+    const content = '<p>Plain article after extraction.</p>';
+    const enrich = useArticle(content);
+    const result = await extractPageContent(
+      '<nav><form><input name="q"><button>Search</button></form></nav><p>Publisher article.</p>',
+      url,
+    );
+    expect(enrich).not.toHaveBeenCalled();
+    expect(result.reader).toEqual(detachedReader(content));
+  });
+
+  it('restores editor code even when Defuddle drops its marker', async () => {
+    const content = '<p>Plain article after extraction.</p>';
+    const enrich = useArticle(content);
+    const result = await extractPageContent(
+      '<article><div class="cm-editor"><div class="cm-content"><div class="cm-line">let x = 1;</div></div></div></article>',
+      url,
+    );
+    expect(enrich).toHaveBeenCalledOnce();
+    expect(result.reader).toEqual(detachedReader(content));
+  });
+
+  it.each([
+    ['<blockquote data-callout="note">Body</blockquote>', 'data-callout="note"'],
+    ['<pre><code data-lang="silo-gist">Invalid Gist URL</code></pre>', 'Invalid Gist URL'],
+    ['<p>Math \\(x^2\\).</p>', '<math'],
+    ['<p>Math &#36;x^2&#36;.</p>', '<math'],
+    ['<p>Math &bsol;&#91;x^2&bsol;&#93;.</p>', '<math'],
+  ])('uses rich enrichment for %s', async (content, expected) => {
+    const enrich = useArticle(content);
+    const result = await extractPageContent('<p>Publisher article.</p>', url);
+
+    expect(enrich).toHaveBeenCalledOnce();
+    expect(result.reader?.contentHtml).toContain(expected);
   });
 });
 

@@ -264,6 +264,23 @@ describe('bounded TeX scanning', () => {
     }
   });
 
+  it('counts rejected currency openers while ignoring escaped openers', async () => {
+    const escaped = String.raw`é \$x^2\$ 🪐 `.repeat(2_000);
+    const prices = '$5 '.repeat(1_999);
+    const dom = new JSDOM(String.raw`<p>${escaped}</p><p>${prices}</p><p>\(x\) then $y^2$.</p>`);
+    try {
+      const container = dom.window.document.body;
+      await enrichRichBlocks(container);
+      const formulas = container.querySelectorAll('math');
+      expect(formulas).toHaveLength(1);
+      expect(formulas[0]?.textContent).toBe('x');
+      expect(container.querySelector('p:first-child')?.textContent).toBe(escaped);
+      expect(container.querySelector('p:last-child')?.textContent).toBe('x then $y^2$.');
+    } finally {
+      dom.window.close();
+    }
+  });
+
   it('shares the 200 KB TeX budget across text nodes', async () => {
     const dom = new JSDOM('');
     try {

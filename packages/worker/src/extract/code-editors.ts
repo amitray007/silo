@@ -160,6 +160,7 @@ export function restoreCodeEditors(
   container: ParentNode,
   originals: Map<string, EditorCode>,
 ): void {
+  if (originals.size === 0) return;
   for (const code of container.querySelectorAll('pre > code')) {
     const marker = (code.textContent ?? '').split('\n', 1)[0] ?? '';
     const original = originals.get(marker);
