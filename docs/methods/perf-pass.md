@@ -45,7 +45,7 @@ The burst workload starts four medium articles at once.
   --only '^reader[.]' --rounds 6 --reps 7 --out /tmp/silo-reader.json
 ```
 
-To time real articles, download the six public HTML files once. The driver checks
+To time real articles, download the nine public HTML files once. The driver checks
 their SHA-256 digests before timing and uses each article's original URL for
 relative links. This run gives each document equal weight.
 
@@ -70,27 +70,30 @@ extraction. It does not need a database.
   --public-pages /tmp/silo-public-pages --rounds 8 --reps 3 --out /tmp/silo-reader-cpu.json
 ```
 
-For Librarian and MCP, use the same harness checkout and rotate which revision
-runs first each round. `PG_ADMIN` must identify the loopback `/postgres` database.
-Librarian creates and drops a separate fixture database for each process. Each
-sample sends two follow-ups through the API with an offline Anthropic response.
-The driver checks the stored conversation, the request body and the reusable
-prompt prefix. Compare request hashes between revisions. The timings measure
-Silo's work through a completed stream. Provider latency, billed tokens and
-provider cache hits require a live provider.
+Run the Librarian and MCP comparisons from the harness checkout with the same
+seeded `PERF_DB`. Each command warms up both revisions, then alternates which
+one runs first over six paired rounds. Librarian uses `psql` to create and drop
+a fresh database for each pass on the same Postgres server.
 
 ```sh
-for side in "$PREVIOUS" "$FINAL"; do
-  TEST_DATABASE_URL="$PG_ADMIN" ~/bin/heavy node scripts/perf/librarian.mjs "$side" 5
-  SILO_MCP_BENCH_DATABASE_URL="$PERF_DB" ~/bin/heavy \
-    "$side/packages/app/node_modules/.bin/tsx" scripts/perf/mcp-discovery.mjs "$side" 40
-done
+~/bin/heavy node scripts/perf/bench.mjs librarian \
+  --checkout "before=$PREVIOUS" --checkout "after=$FINAL" --database-url "$PERF_DB" \
+  --rounds 6 --reps 5 --out /tmp/silo-chat-comparison.json
+~/bin/heavy node scripts/perf/bench.mjs mcp-discovery \
+  --checkout "before=$PREVIOUS" --checkout "after=$FINAL" --database-url "$PERF_DB" \
+  --rounds 6 --reps 40 --out /tmp/silo-mcp-comparison.json
 ```
 
-The MCP driver sends real JSON-RPC calls over loopback. It reports p50 and p95
-latency, SQL statement counts, URL-cleaning settings reads and response hashes.
-The `clean_url` control must read the settings on each request. Run six paired
-rounds and compare the hashes across rounds before using the timings.
+Librarian sends two follow-ups through the API per sample and measures Silo's
+work through a completed stream with an offline Anthropic response. Provider
+latency, billed tokens and cache hits require a live provider. MCP sends JSON-RPC
+calls over loopback and counts SQL and settings reads. The `clean_url` control
+must read the settings on each request.
+
+The commands require matching Librarian request, prompt prefix and tool hashes
+and request byte counts, or matching MCP response hashes, byte counts and content
+types across both revisions, including warm-up. The JSON reports include every
+pass and the paired p50 comparison.
 
 For the browser control, build `@silo/web` in each checkout and install the
 baseline checkout's pinned Chromium with

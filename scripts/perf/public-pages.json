@@ -28,5 +28,20 @@
     "id": "cool-uris",
     "url": "https://www.w3.org/Provider/Style/URI",
     "sha256": "64984ac640052ef9565838f692254fd71f70c5bdf23fe376b88d14b4625bdb88"
+  },
+  {
+    "id": "pancakes",
+    "url": "https://www.kingarthurbaking.com/recipes/simply-perfect-pancakes-recipe",
+    "sha256": "f16acdf3843836247df931a6e492cd7e5286c006ff5bed720bb95c3e4c480bca"
+  },
+  {
+    "id": "mars-facts",
+    "url": "https://science.nasa.gov/mars/facts/",
+    "sha256": "85a4ef8a072e978711c2cea16c9e5dc176bb445aca5a35057d78b845757195fe"
+  },
+  {
+    "id": "essay",
+    "url": "https://www.paulgraham.com/good.html",
+    "sha256": "5dbea713d6c43a1af751883332c5bc4becc6ecca6f97bf1dfe04b53e5b9af4b0"
   }
 ]

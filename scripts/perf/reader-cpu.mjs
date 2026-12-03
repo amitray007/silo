@@ -13,7 +13,7 @@ const HELP = `Usage (Node >= 24.22.0, dependencies installed in both checkouts):
   node scripts/perf/reader-cpu.mjs --before <checkout> --after <checkout> \\
     --public-pages <directory> [--rounds 8] [--reps 3] [--out <file.json>]
 
-The directory must contain the six pinned <id>.html files in public-pages.json.
+The directory must contain the pinned <id>.html files in public-pages.json.
 One warmup pass is followed by the measured rounds. JSON goes to stdout without --out.`;
 const SIDES = ['before', 'after'];
 const STARTUP_TIMEOUT_MS = 30_000;
@@ -240,8 +240,7 @@ async function main() {
       inputSha256,
       weight: 1,
     })),
-    workloadAggregation:
-      'Mean of the six page medians per round, then median across measured rounds',
+    workloadAggregation: 'Mean of the page medians per round, then median across measured rounds',
     ...measurement,
   };
   const json = `${JSON.stringify(report, null, 2)}\n`;

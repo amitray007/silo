@@ -16,7 +16,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import publicPages from './public-pages.json' with { type: 'json' };
-import { assertDisposableUrl } from './safety.mjs';
+import { adminUrl, assertDisposableUrl } from './safety.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CHILD = join(HERE, 'child.mjs');
@@ -42,6 +42,14 @@ Run (the same harness file drives every side; label=path, first is the baseline)
 
 Pass --public-pages <directory> to measure only the pinned offline HTML in public-pages.json.
 
+Paired Librarian and MCP discovery benchmarks (two checkouts, first is the baseline):
+  node scripts/perf/bench.mjs librarian --database-url <url> \\
+    --checkout before=<path> --checkout after=<path> [--rounds 6] [--reps 5] [--out <file.json>]
+  node scripts/perf/bench.mjs mcp-discovery --database-url <url> \\
+    --checkout before=<path> --checkout after=<path> [--rounds 6] [--reps 40] [--out <file.json>]
+  Both use the seeded fixture and check output hashes from warm-up through the last round.
+  Librarian needs Linux and psql to create and drop a fresh database for each pass.
+
 What it does
   1. Verifies the database (name, loopback, seeded fingerprint, applied migrations) before and after.
   2. One warm-up pass per side, then --rounds (>= ${MIN_ROUNDS}) passes with the side order rotated each round.
@@ -62,8 +70,8 @@ const { positionals, values: opts } = parseArgs({
     checkout: { type: 'string', multiple: true, default: [] },
     'database-url': { type: 'string' },
     rows: { type: 'string', default: '16000' },
-    rounds: { type: 'string', default: String(MIN_ROUNDS) },
-    reps: { type: 'string', default: '3' },
+    rounds: { type: 'string' },
+    reps: { type: 'string' },
     only: { type: 'string' },
     'public-pages': { type: 'string' },
     out: { type: 'string' },
@@ -108,12 +116,12 @@ function databaseUrl() {
 }
 
 // A small allowlist: no inherited SILO_* secrets, tokens or live DATABASE_URL reach a child.
-function childEnv(url) {
+function childEnv(databaseEnv) {
   const keep = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL'];
   const env = Object.fromEntries(
     keep.filter((k) => process.env[k]).map((k) => [k, process.env[k]]),
   );
-  return { ...env, DATABASE_URL: url, TZ: 'UTC' };
+  return { ...env, ...databaseEnv, TZ: 'UTC' };
 }
 
 function runChild(checkout, mode, flags, { url, dir, inherit = false }) {
@@ -123,17 +131,22 @@ function runChild(checkout, mode, flags, { url, dir, inherit = false }) {
     [CHILD, mode, '--checkout', checkout.root, '--result', result, ...flags],
     {
       cwd: join(checkout.root, 'packages/app'),
-      env: childEnv(url),
+      env: childEnv({ DATABASE_URL: url }),
       stdio: inherit ? ['ignore', 'inherit', 'inherit'] : ['ignore', 'pipe', 'pipe'],
       encoding: 'utf8',
       maxBuffer: 512 * 1024 * 1024,
     },
   );
-  if (run.status !== 0) {
-    const tail = `${run.stdout ?? ''}${run.stderr ?? ''}`.trim().split('\n').slice(-40).join('\n');
-    fail(`${mode} failed for ${checkout.label} (exit ${run.status})\n${tail}`);
-  }
+  checkChild(run, mode, checkout);
   return JSON.parse(readFileSync(result, 'utf8'));
+}
+
+function checkChild(run, mode, checkout) {
+  if (run.status === 0) return;
+  const tail = `${run.stdout ?? ''}\n${run.stderr ?? ''}`.trim().split('\n').slice(-40).join('\n');
+  fail(
+    `${mode} failed for ${checkout.label} (${run.error?.message ?? `exit ${run.status}`})\n${tail}`,
+  );
 }
 
 function temporaryDirectory() {
@@ -191,14 +204,14 @@ function verifyDatabase(checkouts, context) {
   return { state, notes };
 }
 
-function describe(checkout) {
+function describe(checkout, { fullHead = false } = {}) {
   const git = (...args) =>
     spawnSync('git', ['-C', checkout.root, ...args], { encoding: 'utf8' }).stdout?.trim();
   const dirty = git('status', '--porcelain') ? '+dirty' : '';
   return {
     label: checkout.label,
     path: checkout.root,
-    head: `${git('rev-parse', '--short', 'HEAD')}${dirty}`,
+    head: `${git('rev-parse', ...(fullHead ? [] : ['--short']), 'HEAD')}${dirty}`,
   };
 }
 
@@ -377,21 +390,37 @@ function writeResults(path, payload) {
   console.log(`\nresults: ${target}`);
 }
 
+function runtime() {
+  return {
+    node: process.version,
+    platform: process.platform,
+    architecture: process.arch,
+    cpu: cpus()[0]?.model,
+    availableCpus: availableParallelism(),
+    memoryBytes: totalmem(),
+  };
+}
+
+function runCounts(defaultRounds, defaultReps) {
+  const rounds = Number(opts.rounds ?? defaultRounds);
+  if (!Number.isSafeInteger(rounds) || rounds < MIN_ROUNDS)
+    fail(`--rounds must be an integer >= ${MIN_ROUNDS}`);
+  const reps = Number(opts.reps ?? defaultReps);
+  if (!Number.isSafeInteger(reps) || reps < 1) fail('--reps must be a positive integer');
+  return { rounds, reps };
+}
+
 function runCommand() {
   const url = databaseUrl();
   const checkouts = parseCheckouts(opts.checkout);
   if (checkouts.length < 2 || checkouts.length > 3) fail('run needs 2 or 3 --checkout label=path');
-  const rounds = Number(opts.rounds);
-  if (!Number.isSafeInteger(rounds) || rounds < MIN_ROUNDS)
-    fail(`--rounds must be an integer >= ${MIN_ROUNDS}`);
-  const reps = Number(opts.reps);
-  if (!Number.isSafeInteger(reps) || reps < 1) fail('--reps must be a positive integer');
-  const flags = ['--reps', opts.reps, ...(opts.only ? ['--only', opts.only] : [])];
+  const { rounds, reps } = runCounts(MIN_ROUNDS, 3);
+  const flags = ['--reps', String(reps), ...(opts.only ? ['--only', opts.only] : [])];
   if (opts['public-pages']) flags.push('--public-pages', realpathSync(opts['public-pages']));
   const context = { url, dir: temporaryDirectory() };
   const before = verifyDatabase(checkouts, context);
   console.log(
-    `node ${process.version}; ${before.state.manifest.rows} links; rounds ${rounds}, reps ${opts.reps}`,
+    `node ${process.version}; ${before.state.manifest.rows} links; rounds ${rounds}, reps ${reps}`,
   );
   for (const note of before.notes) console.log(`note: ${note}`);
   const labels = checkouts.map((c) => c.label);
@@ -401,14 +430,7 @@ function runCommand() {
     fail('database changed during the run', 3);
   const rows = printReport(labels, collected, rounds);
   writeResults(opts.out, {
-    runtime: {
-      node: process.version,
-      platform: process.platform,
-      architecture: process.arch,
-      cpu: cpus()[0]?.model,
-      availableCpus: availableParallelism(),
-      memoryBytes: totalmem(),
-    },
+    runtime: runtime(),
     harnessDigest: digest(
       [
         'bench.mjs',
@@ -422,7 +444,7 @@ function runCommand() {
     ...(opts['public-pages'] ? { publicPages } : {}),
     fixture: before.state.manifest,
     migrationsApplied: before.state.migrationsApplied,
-    checkouts: checkouts.map(describe),
+    checkouts: checkouts.map((checkout) => describe(checkout)),
     rounds,
     reps,
     ...collected,
@@ -430,7 +452,140 @@ function runCommand() {
   });
 }
 
-const COMMANDS = { seed: seedCommand, run: runCommand };
+function runPairedChild(kind, checkout, url, reps) {
+  const librarian = kind === 'librarian';
+  const env = childEnv(
+    librarian ? { TEST_DATABASE_URL: adminUrl(url) } : { SILO_MCP_BENCH_DATABASE_URL: url },
+  );
+  const run = spawnSync(
+    librarian ? process.execPath : checkout.tsx,
+    [join(HERE, `${kind}.mjs`), checkout.root, String(reps)],
+    { cwd: checkout.root, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+  checkChild(run, kind, checkout);
+  try {
+    return librarian
+      ? JSON.parse(run.stdout)
+      : run.stdout
+          .split('\n')
+          .filter((line) => line.startsWith('{'))
+          .map((line) => JSON.parse(line));
+  } catch (error) {
+    fail(`${kind} returned invalid JSON for ${checkout.label}: ${error.message}`);
+  }
+}
+
+function pairedMetrics(kind, raw, where) {
+  if (kind === 'librarian') {
+    if (raw.cases?.length !== 2 || raw.cases.some(({ turns }) => turns?.length !== 2))
+      fail(`${where}: expected two Librarian histories with two turns each`);
+    return raw.cases.flatMap(({ seededMessages, turns }) =>
+      turns.map((turn, index) => ({
+        name: `librarian.${seededMessages}.turn${index + 1}`,
+        fingerprint: [turn.wireSha256, turn.markedPrefixHash, turn.wireBytes, turn.toolsHash],
+        p50: { 'to provider': turn.providerMsP50, total: turn.totalMsP50 },
+      })),
+    );
+  }
+  if (raw.length !== 5) fail(`${where}: expected five MCP discovery cases`);
+  return raw.map(({ name, wireHash, bytes, contentType, p50Ms }) => ({
+    name,
+    fingerprint: [wireHash, bytes, contentType],
+    p50: { latency: p50Ms },
+  }));
+}
+
+function checkPairedMetrics(metrics, reference, location) {
+  for (const { name, fingerprint, p50 } of metrics) {
+    if (!name || fingerprint.some((value) => value == null || value === ''))
+      fail(`${location}: missing output fingerprint`, 3);
+    if (Object.values(p50).some((value) => !Number.isFinite(value) || value <= 0))
+      fail(`${location}: invalid p50 for ${name}`);
+  }
+  const fingerprints = metrics.map(({ name, fingerprint }) => [name, ...fingerprint]);
+  reference ??= fingerprints;
+  const changed = fingerprints.findIndex(
+    (entry, index) => !isDeepStrictEqual(entry, reference[index]),
+  );
+  if (changed !== -1)
+    fail(`${location}: output differs from baseline warm-up for ${metrics[changed].name}`, 3);
+  return reference;
+}
+
+function collectPaired(kind, checkouts, url, rounds, reps) {
+  const samples = [];
+  let reference;
+  let warmup;
+  runPlan(checkouts, rounds, (where, order, round) => {
+    const pair = {};
+    for (const checkout of order) {
+      const raw = runPairedChild(kind, checkout, url, reps);
+      const location = `${checkout.label} (${where})`;
+      const metrics = pairedMetrics(kind, raw, location);
+      reference = checkPairedMetrics(metrics, reference, location);
+      pair[checkout.label] = { raw, metrics };
+    }
+    if (round === undefined) warmup = pair;
+    else samples.push(pair);
+    console.log(`${where} done`);
+  });
+  const labels = checkouts.map(({ label }) => label);
+  const rows = samples[0][labels[0]].metrics.flatMap(({ name, p50 }, index) =>
+    Object.keys(p50).map((metric) => {
+      const series = Object.fromEntries(
+        labels.map((label) => [
+          label,
+          samples.map((pair) => pair[label].metrics[index].p50[metric]),
+        ]),
+      );
+      return rowFor(labels, series, `${name} ${metric} p50`);
+    }),
+  );
+  const rawPair = (pair) =>
+    Object.fromEntries(Object.entries(pair).map(([label, { raw }]) => [label, raw]));
+  return { warmup: rawPair(warmup), rounds: samples.map(rawPair), rows };
+}
+
+function pairedCommand(kind) {
+  const url = databaseUrl();
+  const checkouts = parseCheckouts(opts.checkout);
+  if (checkouts.length !== 2) fail(`${kind} needs two --checkout label=path`);
+  const { rounds, reps } = runCounts(6, kind === 'librarian' ? 5 : 40);
+  if (kind === 'librarian' && reps > 200) fail('librarian supports at most 200 --reps');
+  const startedAt = new Date().toISOString();
+  const revisions = checkouts.map((checkout) => describe(checkout, { fullHead: true }));
+  const context = { url, dir: temporaryDirectory() };
+  const before = verifyDatabase(checkouts, context);
+  console.log(`node ${process.version}; ${kind}; rounds ${rounds}, reps ${reps}`);
+  for (const note of before.notes) console.log(`note: ${note}`);
+  const collected = collectPaired(kind, checkouts, url, rounds, reps);
+  const after = verifyDatabase(checkouts, context);
+  if (!isDeepStrictEqual(after.state, before.state)) fail('database changed during the run', 3);
+  printTable(
+    checkouts.map(({ label }) => label),
+    collected.rows,
+  );
+  writeResults(opts.out, {
+    benchmark: kind,
+    startedAt,
+    runtime: runtime(),
+    heads: Object.fromEntries(
+      revisions.map(({ label, head }) => [label, head.replace(/\+dirty$/, '')]),
+    ),
+    checkouts: revisions,
+    fixture: before.state.manifest,
+    migrationsApplied: before.state.migrationsApplied,
+    reps,
+    ...collected,
+  });
+}
+
+const COMMANDS = {
+  seed: seedCommand,
+  run: runCommand,
+  librarian: () => pairedCommand('librarian'),
+  'mcp-discovery': () => pairedCommand('mcp-discovery'),
+};
 const command = COMMANDS[positionals[0]];
 if (opts.help || !command) {
   console.log(HELP);
