@@ -1,7 +1,7 @@
 import { db, links } from '@silo/db';
 import { type SQL, sql } from 'drizzle-orm';
 
-const CANDIDATE_PROBE_FLOOR = 512;
+export const CANDIDATE_PROBE_FLOOR = 512;
 // Share of the planner's `links` row estimate at which candidate membership stops beating a scan.
 const CANDIDATE_SCAN_FRACTION = 0.5;
 
@@ -63,10 +63,11 @@ export async function librarySearchSource(
     select count(*) >= (select n from probe_limit) as broad
     from (${candidates} limit (select n from probe_limit)) as probe
   `;
-  // The planner prices `@@` as cheap and seq-scans (detoasting every search_vector) for a broad
-  // term under a large LIMIT; the GIN bitmap answers membership without touching TOAST.
+  // Under a large LIMIT, both the sequential and plain B-tree plans read and test thousands
+  // of toasted vectors. Let the GIN bitmap answer membership during this probe.
   const probe = await db.transaction(async (tx) => {
-    await tx.execute(sql`set local enable_seqscan = off`);
+    await tx.execute(sql`select set_config('enable_seqscan', 'off', true),
+      set_config('enable_indexscan', 'off', true)`);
     return tx.execute<{ broad: boolean }>(probeSql);
   });
   if (probe.rows[0]?.broad) return links;

@@ -1,5 +1,5 @@
 import { db, links } from '@silo/db';
-import { asc, desc, sql } from 'drizzle-orm';
+import { asc, desc, eq, sql } from 'drizzle-orm';
 import {
   decodeSearchCursor,
   effectiveLimit,
@@ -469,21 +469,72 @@ export async function runUnionSearch(
 
   const orderBy = resolveOrderBy(options.sort, ftsMatchedFlag, combinedRankTerm, similarityTerm);
 
-  const rows = await db
-    .select({ link: searchColumns, rank, snippet })
-    .from(
-      options.indexedLibrary && fts
-        ? await librarySearchSource(sanitized, fts.tsQuery, substring?.match, {
-            broadProbe: options.broadProbe !== false,
-          })
-        : links,
-    )
-    .where(andAll(basePredicate, unionMatch, scopeCondition, ...(options.extraConditions ?? [])))
-    .orderBy(...orderBy)
-    .limit(limit + 1)
-    .offset(offset);
+  const source =
+    options.indexedLibrary && fts
+      ? await librarySearchSource(sanitized, fts.tsQuery, substring?.match, {
+          broadProbe: options.broadProbe !== false,
+        })
+      : links;
+  const where = andAll(
+    basePredicate,
+    unionMatch,
+    scopeCondition,
+    ...(options.extraConditions ?? []),
+  );
+  const projection = { link: searchColumns, rank, snippet };
+
+  const rows = await selectPage({
+    source,
+    where,
+    orderBy,
+    projection,
+    limit: limit + 1,
+    offset,
+    sort: options.sort,
+  });
 
   return toPage(rows, limit, offset);
+}
+
+type PageQuery = {
+  source: Awaited<ReturnType<typeof librarySearchSource>>;
+  sort: UnionSearchOptions['sort'];
+  where: SqlFragment;
+  orderBy: SqlFragment[];
+  projection: {
+    link: typeof searchColumns;
+    rank: SqlNumberFragment;
+    snippet: SqlTextOrNullFragment;
+  };
+  limit: number;
+  offset: number;
+};
+
+function selectPage({ source, where, orderBy, projection, limit, offset, sort }: PageQuery) {
+  if (offset === 0 || (sort !== 'newest' && sort !== 'oldest')) {
+    return db
+      .select(projection)
+      .from(source)
+      .where(where)
+      .orderBy(...orderBy)
+      .limit(limit)
+      .offset(offset);
+  }
+  // Apply the chronological offset before computing rank, snippet and the wide projection.
+  // Joining back can reorder the page, so apply the same date and id ordering on the outside.
+  const pageIds = db
+    .select({ id: links.id })
+    .from(source)
+    .where(where)
+    .orderBy(...orderBy)
+    .limit(limit)
+    .offset(offset)
+    .as('page_ids');
+  return db
+    .select(projection)
+    .from(pageIds)
+    .innerJoin(links, eq(links.id, pageIds.id))
+    .orderBy(...orderBy);
 }
 
 /**

@@ -8,7 +8,7 @@ import {
   readingPositions,
   tags,
 } from '@silo/db';
-import { and, asc, desc, eq, inArray, type SQL, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, type SQL, sql } from 'drizzle-orm';
 import { READER_VERSION } from '../capture.js';
 import type { FeedEntry } from '../feeds/types.js';
 import { parseStoredReaderPrefs, type ReaderPrefs } from '../settings/reader.js';
@@ -40,7 +40,7 @@ import {
 } from './pagination.js';
 import { moveReaderPrefs } from './reader-prefs.js';
 import { mergeReadingPosition, type ReadingPosition } from './reading-position.js';
-import { librarySearchSource } from './search-candidates.js';
+import { CANDIDATE_PROBE_FLOOR, librarySearchSource } from './search-candidates.js';
 import { runUnionSearch } from './search-query.js';
 import type { CaptureSource } from './source.js';
 import type { SourceData } from './source-data.js';
@@ -818,24 +818,6 @@ function requiredTagConditions(tagKeys: ReadonlyArray<string>): ReturnType<typeo
 }
 
 /**
- * Resolve required tag keys to tag ids with one indexed lookup on the unique
- * `normalized_key`, or `null` when any key names no tag (a link cannot carry a
- * tag that does not exist, so an AND-match over it is empty). Filtering by id
- * instead of joining `tags` per link row keeps the planner's row estimates
- * honest: through the join it guessed ~1,200 rows for a 27,855-row tag and
- * chose to sort the whole library.
- */
-async function resolveRequiredTagIds(tagKeys: ReadonlyArray<string>): Promise<string[] | null> {
-  if (tagKeys.length === 0) return [];
-  const found = await db
-    .select({ id: tags.id })
-    .from(tags)
-    .where(inArray(tags.normalizedKey, [...tagKeys]));
-  // `normalized_key` is unique and `tagKeys` is de-duplicated, so a short result means an unknown tag.
-  return found.length === tagKeys.length ? found.map((row) => row.id) : null;
-}
-
-/**
  * A required tag carrying at most this many links counts as selective: `list()`
  * then starts from that tag's links instead of walking the whole library
  * newest-first. The walk probes `link_tags` once per library row until it has
@@ -1285,10 +1267,13 @@ export async function search(
   // description -> title) and the fixed headline options. `runUnionSearch`
   // now returns rows ALREADY shaped as `SearchResultRow` (extractedText
   // stripped, snippet + rank attached), so this returns its result directly.
-  // A date-index walk can fill a chronological page and stop at LIMIT. Materializing thousands
-  // of candidates first would force PostgreSQL to sort them all.
+  // A date-index walk can fill the first chronological page and stop at LIMIT; materializing
+  // thousands of candidates first would force PostgreSQL to sort them all. A deeper page
+  // (cursor) discards OFFSET rows, so it plans like relevance: the share probe, or a scan from
+  // a selective tag.
+  const shallowChronological = sort !== 'relevance' && page.cursor === undefined;
   const broadProbe =
-    sort === 'relevance' &&
+    !shallowChronological &&
     !(query.trim() && (await hasSelectiveTagScope(requiredTagKeys(filter))));
   return runUnionSearch(whereLibrary(), tagSearchVector, query, tagScopeCondition, page, {
     indexedLibrary: true,
@@ -1328,19 +1313,33 @@ export type LinkCounts = {
 /** Cap on `topTags` rows returned by `countLinks` — a facet list, not a full tag browse. */
 const TOP_TAGS_LIMIT = 20;
 
+async function countSource(query: string, tsQuery: SQL, tagKeys: string[], dates: SQL[]) {
+  // When the date index already narrows the library to a few rows, testing their text is
+  // cheaper than probing text candidates across the whole library.
+  if (dates.length) {
+    const more = await db
+      .select({ one: sql`1` })
+      .from(links)
+      .where(whereLibrary(...dates))
+      .limit(1)
+      .offset(CANDIDATE_PROBE_FLOOR);
+    if (!more.length) return links;
+  }
+  return librarySearchSource(query, tsQuery, undefined, {
+    broadProbe: !(await hasSelectiveTagScope(tagKeys)),
+  });
+}
+
 /**
  * Mechanical count/facets over live links (agent-navigation slice U1): a
  * total, a per-`source_kind` breakdown, and the top `topTags` tags — the
  * SAME filters `list`/`search` apply (source/tags/since/until, plus an
  * optional full-text `query`), returning aggregate counts instead of rows.
- * No AI, no ranking decisions — two mechanical `group by` queries
- * sharing one WHERE-condition builder with `list`/`search` so the "shape of
- * the corpus" a caller sees here always agrees with what `list`/`search`
- * would actually return for the same filter.
+ * No AI, no ranking decisions.
  *
- * Runs as two independent queries (bySource, topTags) rather than one
- * combined aggregate — their `GROUP BY` shapes differ (source, tag). `total`
- * is the sum of the bySource groups, not a third query.
+ * One statement gives both aggregates the same snapshot. With filters, both read the same
+ * matching ids and source kinds. With no filters, PostgreSQL can use the covering index
+ * for each aggregate. The bySource counts sum to the total.
  */
 export async function countLinks(filter: CountFilter = {}): Promise<LinkCounts> {
   const tsQuery = filter.query ? sql`websearch_to_tsquery('english', ${filter.query})` : undefined;
@@ -1348,57 +1347,55 @@ export async function countLinks(filter: CountFilter = {}): Promise<LinkCounts> 
     ? sql`(${links.searchVector} @@ ${tsQuery} OR ${tagSearchVector} @@ ${tsQuery})`
     : undefined;
 
-  const tagIds = await resolveRequiredTagIds(requiredTagKeys(filter));
-  // An unknown tag matches no link: skip the queries.
-  if (tagIds === null) return { total: 0, bySource: {}, topTags: [] };
+  const tagKeys = requiredTagKeys(filter);
+  const dates: SQL[] = [];
+  if (filter.since) dates.push(sinceCondition(filter.since));
+  if (filter.until) dates.push(untilCondition(filter.until));
   const source =
-    tsQuery && filter.query
-      ? await librarySearchSource(filter.query, tsQuery, undefined, {
-          broadProbe: !(await hasSelectiveTagScope(requiredTagKeys(filter))),
-        })
-      : links;
+    tsQuery && filter.query ? await countSource(filter.query, tsQuery, tagKeys, dates) : links;
+  const conditions = [...dates];
+  if (textMatchCondition) conditions.push(textMatchCondition);
+  if (filter.source) conditions.push(eq(links.sourceKind, filter.source));
+  // A tag can be renamed or reassigned after the plan probe. Read the actual memberships and
+  // names in the same statement as the counts.
+  conditions.push(...requiredTagConditions(tagKeys));
+
+  const filtered = db
+    .select({ id: links.id, sourceKind: links.sourceKind })
+    .from(source)
+    .where(whereLibrary(...conditions));
+  // `filtered` is read twice, so PostgreSQL materializes it once. The aggregate orders are pinned
+  // (source name; count, then tag name in the column's collation) so they match whatever plan runs.
   // link_tags_link_id_tag_id_pk and the joined primary keys prevent duplicate links per tag.
-  const tagCount = sql<string>`count(${links.id})`;
-  const sharedConditions: ReturnType<typeof sql>[] = [];
-  if (textMatchCondition) sharedConditions.push(textMatchCondition);
-  if (filter.source) sharedConditions.push(eq(links.sourceKind, filter.source));
-  if (filter.since) sharedConditions.push(sinceCondition(filter.since));
-  if (filter.until) sharedConditions.push(untilCondition(filter.until));
-  sharedConditions.push(...requiredTagIdConditions(tagIds));
-
-  const [bySourceRows, topTagRows] = await Promise.all([
-    db
-      .select({ source: links.sourceKind, count: sql<string>`count(*)` })
-      .from(source)
-      .where(whereLibrary(...sharedConditions))
-      .groupBy(links.sourceKind)
-      // Group order was whatever the plan produced (hash order before the per-source index);
-      // pin it so the breakdown reads the same whichever plan runs.
-      .orderBy(asc(links.sourceKind)),
-    db
-      .select({ tag: tags.name, count: tagCount })
-      .from(source)
-      .innerJoin(linkTags, eq(linkTags.linkId, links.id))
-      .innerJoin(tags, eq(tags.id, linkTags.tagId))
-      .where(whereLibrary(...sharedConditions))
-      .groupBy(tags.id, tags.name)
-      .orderBy(desc(tagCount), asc(tags.name))
-      .limit(TOP_TAGS_LIMIT),
-  ]);
-
-  // `source_kind` is NOT NULL, so the groups partition the matched rows: their sum is the total.
-  const bySource: Record<string, number> = {};
-  let total = 0;
-  for (const row of bySourceRows) {
-    const count = Number(row.count);
-    bySource[row.source] = count;
-    total += count;
-  }
-
+  const { rows } = await db.execute<{
+    by_source: Record<string, number>;
+    top_tags: { tag: string; count: number }[];
+  }>(sql`
+    with filtered as ${conditions.length ? sql`materialized` : sql`not materialized`} (${filtered}),
+    tag_counts as (
+      select ${tags.name} as name, counts.n
+      from (
+        select ${linkTags.tagId} as tag_id, count(*) as n
+        from filtered inner join ${linkTags} on ${linkTags.linkId} = filtered.id
+        group by ${linkTags.tagId}
+      ) counts
+      inner join ${tags} on ${tags.id} = counts.tag_id
+      order by counts.n desc, ${tags.name} asc
+      limit ${TOP_TAGS_LIMIT}
+    )
+    select
+      (select coalesce(json_object_agg(s.source_kind, s.n order by s.source_kind), '{}'::json)
+        from (select source_kind, count(*) as n from filtered group by source_kind) as s) as by_source,
+      (select coalesce(json_agg(json_build_object('tag', c.name, 'count', c.n)
+          order by c.n desc, c.name asc), '[]'::json)
+        from tag_counts as c) as top_tags
+  `);
+  const bySource = rows[0]?.by_source ?? {};
   return {
-    total,
+    // source_kind is NOT NULL, so the groups cover every matched link.
+    total: Object.values(bySource).reduce((sum, count) => sum + count, 0),
     bySource,
-    topTags: topTagRows.map((row) => ({ tag: row.tag, count: Number(row.count) })),
+    topTags: rows[0]?.top_tags ?? [],
   };
 }
 

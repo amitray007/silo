@@ -115,6 +115,35 @@ describeIfPg('bounded library search candidates (Postgres)', () => {
     };
   }
 
+  /** Walks every cursor page of a chronological search, checking each against the legacy search. */
+  async function walkPagesAgainstLegacy(term: string, sort: 'newest' | 'oldest', tag?: string) {
+    const core = h.mod();
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = { limit: 60, ...(cursor ? { cursor } : {}) };
+      const spy = vi.spyOn(Client.prototype, 'query');
+      const actual = await core.search(term, { ...(tag ? { tag } : {}), sort }, page);
+      const queries = queryTexts(spy);
+      spy.mockRestore();
+      // Only a cursor page selects its ids in a subquery first.
+      const subquery = queries.some((query) => query.includes('page_ids'));
+      expect(subquery, `${tag} ${sort} ${cursor}`).toBe(cursor !== undefined);
+      const expected = await core.runLegacyUnionSearch(
+        core.whereLibrary(),
+        core.tagSearchVector,
+        term,
+        tag ? tagScope(tag) : undefined,
+        page,
+        { snippetFor: core.buildSnippetHeadline, sort },
+      );
+      expect(actual).toEqual(expected);
+      seen.push(...actual.results.map((row) => row.id));
+      cursor = actual.nextCursor;
+    } while (cursor);
+    return seen;
+  }
+
   it('picks candidates for terms under half the library and scans broader ones', async () => {
     // 2400 rows: scan threshold is max(512, 0.5 * 2400) = 1200 candidate hits. Candidates are
     // not distinct (the substring branch re-counts matches), so garden stays under at 2x and
@@ -158,6 +187,8 @@ describeIfPg('bounded library search candidates (Postgres)', () => {
     const { pool } = await import('@silo/db');
     const setting = await pool.query('show enable_seqscan');
     expect(setting.rows[0]?.enable_seqscan).toBe('on');
+    const indexScan = await pool.query('show enable_indexscan');
+    expect(indexScan.rows[0]?.enable_indexscan).toBe('on');
   });
 
   it('keeps the 512 floor on a never-analyzed library', async () => {
@@ -241,5 +272,30 @@ describeIfPg('bounded library search candidates (Postgres)', () => {
       stage: 1,
       transaction: false,
     });
+  });
+
+  it('pages chronologically past the first page exactly like the legacy search', async () => {
+    // 700 hits (10 trashed) cross the 512 floor; created_at repeats every 37 rows so ids break the ties.
+    await seed('orchard', 700, 'orchard', 'rarexyz');
+    await seed('filler', 300, 'filler');
+    const db = h.rawDb();
+    await db.execute(sql`
+      update links set created_at = timestamptz '2026-01-01' + (abs(hashtext(id::text)) % 37) * interval '1 hour'
+    `);
+    await db.execute(sql`update links set deleted_at = now() where url like '%orchard1_'`);
+    await db.execute(sql`insert into tags(name, normalized_key) values ('rare', 'rare')`);
+    await db.execute(sql`
+      insert into link_tags(link_id, tag_id)
+      select id, (select id from tags where name = 'rare') from links
+      where title like 'orchard%' and deleted_at is null order by links.id limit 70
+    `);
+    await db.execute(sql`analyze links`);
+    for (const tag of [undefined, 'rare']) {
+      for (const sort of ['newest', 'oldest'] as const) {
+        const seen = await walkPagesAgainstLegacy('orchard', sort, tag);
+        expect(new Set(seen).size, `${tag} ${sort}`).toBe(seen.length);
+        expect(seen.length, `${tag} ${sort}`).toBe(tag ? 70 : 690);
+      }
+    }
   });
 });
