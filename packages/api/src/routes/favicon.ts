@@ -177,10 +177,9 @@ export function registerFaviconRoutes(app: Hono): void {
       cacheSet(domain, entry);
     }
     if (!entry.icon) {
-      // The server already remembers a miss for MISS_TTL_MS; without a Cache-Control the
-      // browser re-asks on every mount. Same hour, so the globe fallback stays as fresh as before.
+      const remainingMs = Math.max(0, entry.ts + MISS_TTL_MS - Date.now());
       return c.json({ error: 'not_found', message: 'Favicon unavailable' }, 404, {
-        'Cache-Control': `public, max-age=${MISS_TTL_MS / 1000}`,
+        'Cache-Control': `public, max-age=${Math.ceil(remainingMs / 1000)}`,
       });
     }
     return withETag(

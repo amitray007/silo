@@ -59,10 +59,6 @@ export interface WorkerHandle {
 export async function startWorker(): Promise<WorkerHandle> {
   const boss = createBoss();
 
-  // Fire and forget: the Reader thread's module load takes seconds, so overlap it with the
-  // database startup below instead of charging it to the first capture. Never throws.
-  prewarmReaderPool();
-
   boss.on('error', (error) => {
     // pg-boss's own internal errors (maintenance queries, connection issues)
     // surface here — log rather than let them become an unhandled 'error'
@@ -114,6 +110,8 @@ export async function startWorker(): Promise<WorkerHandle> {
     },
   );
 
+  // A failed startup has no shutdown handle to release prewarmed threads.
+  prewarmReaderPool();
   return {
     enqueueFeedPoll,
     stop: async () => {

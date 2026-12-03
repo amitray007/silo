@@ -194,6 +194,13 @@ type SubstringSide = {
 };
 
 /**
+ * The search select list: `listColumns` minus `extracted_text`. The body is never returned
+ * (a `snippet` replaces it), and SQL still reads the column for ranking and `ts_headline`
+ * without shipping it to Node. Callers join through `links`, so those expressions are unaffected.
+ */
+const { extractedText: _extractedText, ...searchColumns } = listColumns;
+
+/**
  * A search result page — one row per matched link, ranked, with `rank`
  * reattached and `extractedText` stripped in favor of a query-focused
  * `snippet` (agent-navigation slice U2 — see `links.ts`'s `SearchResultRow`
@@ -267,8 +274,8 @@ export type UnionSearchOptions = {
    */
   ftsOnly?: boolean;
   /**
-   * False when the caller's tag scope is selective: candidate probing then stops at the cheap
-   * stage, so a broad term falls back to the scan that starts from the tag.
+   * For a selective tag or chronological order, stop after the cheap probe. A common term can
+   * then use the tag or date index directly.
    */
   broadProbe?: boolean;
 };
@@ -463,7 +470,7 @@ export async function runUnionSearch(
   const orderBy = resolveOrderBy(options.sort, ftsMatchedFlag, combinedRankTerm, similarityTerm);
 
   const rows = await db
-    .select({ link: listColumns, rank, snippet })
+    .select({ link: searchColumns, rank, snippet })
     .from(
       options.indexedLibrary && fts
         ? await librarySearchSource(sanitized, fts.tsQuery, substring?.match, {
@@ -573,7 +580,7 @@ function andAll(base: SqlFragment, ...rest: ReadonlyArray<SqlFragment | undefine
 }
 
 async function toPage(
-  rows: { link: LinkSummary; rank: number; snippet: string | null }[],
+  rows: { link: Omit<LinkSummary, 'extractedText'>; rank: number; snippet: string | null }[],
   limit: number,
   offset: number,
 ): Promise<SearchRankedPage> {
@@ -585,13 +592,14 @@ async function toPage(
     db,
     page_.map((row) => row.link),
   );
-  // Strip `extractedText` and attach `rank`/`snippet` here, ONCE, so both
-  // callers (`search`, `searchTrash`) get the final `SearchResultRow` shape
-  // directly — see `SearchRankedPage`'s doc comment for why this now equals
-  // `links.ts`'s `SearchPage`/`SearchResultRow`.
-  const results = hydrated.map((link, i) => {
-    const { extractedText, ...rest } = link;
-    return { ...rest, rank: page_[i]?.rank ?? 0, snippet: page_[i]?.snippet ?? null };
-  });
+  // Attach `rank`/`snippet` here, ONCE, so both callers (`search`, `searchTrash`) get the
+  // final `SearchResultRow` shape directly — see `SearchRankedPage`'s doc comment for why
+  // this now equals `links.ts`'s `SearchPage`/`SearchResultRow`. `extractedText` was never
+  // selected (see `searchColumns`).
+  const results = hydrated.map((link, i) => ({
+    ...link,
+    rank: page_[i]?.rank ?? 0,
+    snippet: page_[i]?.snippet ?? null,
+  }));
   return nextCursor === undefined ? { results } : { results, nextCursor };
 }

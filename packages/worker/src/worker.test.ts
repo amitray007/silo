@@ -176,6 +176,19 @@ describeIfPg('startWorker (integration)', () => {
     }
   }, 60_000);
 
+  it('leaves the Reader pool cold when the queue cannot start', async () => {
+    const worker = await import('./worker.js');
+    const start = vi.spyOn(PgBoss.prototype, 'start').mockRejectedValue(new Error('queue offline'));
+    const prewarm = vi.spyOn(readerWorker, 'prewarmReaderPool').mockImplementation(() => {});
+    try {
+      await expect(worker.startWorker()).rejects.toThrow('queue offline');
+      expect(prewarm).not.toHaveBeenCalled();
+    } finally {
+      start.mockRestore();
+      prewarm.mockRestore();
+    }
+  });
+
   it('prewarms the Reader thread and polls the enrich queue every 500ms', async () => {
     const prewarm = vi.spyOn(readerWorker, 'prewarmReaderPool').mockImplementation(() => {});
     const work = vi.spyOn(PgBoss.prototype, 'work');

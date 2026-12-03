@@ -857,13 +857,16 @@ type ListTagFilter = {
  * most `SELECTIVE_TAG_MAX_LINKS` links (the count is capped, so a common tag
  * costs one short index scan). `null` when any key names no tag.
  */
-async function resolveListTagFilter(tagKeys: ReadonlyArray<string>): Promise<ListTagFilter | null> {
+async function resolveListTagFilter(
+  exec: Executor,
+  tagKeys: ReadonlyArray<string>,
+): Promise<ListTagFilter | null> {
   if (tagKeys.length === 0) return { tagIds: [] };
   const keyList = sql.join(
     tagKeys.map((key) => sql`${key}`),
     sql`, `,
   );
-  const { rows } = await db.execute<{ id: string; link_ids: string[] | null }>(sql`
+  const { rows } = await exec.execute<{ id: string; link_ids: string[] | null }>(sql`
     select t.id, case when cardinality(c.ids) <= ${SELECTIVE_TAG_MAX_LINKS} then c.ids::text[] end as link_ids
     from ${tags} as t
     cross join lateral (
@@ -890,7 +893,7 @@ async function resolveListTagFilter(tagKeys: ReadonlyArray<string>): Promise<Lis
 /** True when the rarest required tag is selective (see `SELECTIVE_TAG_MAX_LINKS`) or names no tag. */
 async function hasSelectiveTagScope(tagKeys: ReadonlyArray<string>): Promise<boolean> {
   if (tagKeys.length === 0) return false;
-  const resolved = await resolveListTagFilter(tagKeys);
+  const resolved = await resolveListTagFilter(db, tagKeys);
   return resolved === null || resolved.candidateLinkIds !== undefined;
 }
 
@@ -906,9 +909,9 @@ function requiredTagIdConditions(tagIds: ReadonlyArray<string>): ReturnType<type
 }
 
 /** Rows in the page whose snippet source was only a prefix too short to settle it: re-read whole. */
-async function readFullTexts(ids: string[]): Promise<Map<string, string | null>> {
+async function readFullTexts(exec: Executor, ids: string[]): Promise<Map<string, string | null>> {
   if (ids.length === 0) return new Map();
-  const rows = await db
+  const rows = await exec
     .select({ id: links.id, extractedText: links.extractedText })
     .from(links)
     .where(inArray(links.id, ids));
@@ -922,6 +925,7 @@ async function readFullTexts(ids: string[]): Promise<Map<string, string | null>>
  * stored text.
  */
 async function listSnippets(
+  exec: Executor,
   rows: ReadonlyArray<{ id: string; extractedText: string | null; description: string | null }>,
 ): Promise<Map<string, string | null>> {
   const snippets = new Map<string, string | null>();
@@ -937,7 +941,7 @@ async function listSnippets(
     if (snippet === NEEDS_FULL_TEXT) needFullText.push(row.id);
     else snippets.set(row.id, snippet);
   }
-  for (const [id, fullText] of await readFullTexts(needFullText)) {
+  for (const [id, fullText] of await readFullTexts(exec, needFullText)) {
     snippets.set(id, snippetFromText(fullText, true));
   }
   return snippets;
@@ -953,13 +957,29 @@ async function listSnippets(
  * agent-navigation slice U1) are additive and OPTIONAL: omitting them leaves
  * every existing caller's query byte-for-byte unchanged. `tags`/`tag`
  * AND-match — see `requiredTagKeys`/`requiredTagConditions`.
+ *
+ * The whole operation (tag probe, page, tag hydration, any full-text re-read
+ * for a snippet) reads from ONE repeatable-read snapshot, so a concurrent
+ * update, removal, or retag never yields a row that did not meet the filters
+ * together, or tags from a different moment than the row's other fields.
  */
 export async function list(filter: ListFilter = {}, page: PageParams = {}): Promise<ListPage> {
   const limit = effectiveLimit(page.limit);
   const cursor = page.cursor !== undefined ? decodeListCursor(page.cursor) : undefined;
   const cursorCondition = cursor ? afterListCursor(cursor.createdAt, cursor.id) : undefined;
+  return db.transaction((tx) => listInSnapshot(tx, filter, limit, cursorCondition), {
+    isolationLevel: 'repeatable read',
+    accessMode: 'read only',
+  });
+}
 
-  const tagFilter = await resolveListTagFilter(requiredTagKeys(filter));
+async function listInSnapshot(
+  exec: Executor,
+  filter: ListFilter,
+  limit: number,
+  cursorCondition: SQL | undefined,
+): Promise<ListPage> {
+  const tagFilter = await resolveListTagFilter(exec, requiredTagKeys(filter));
   // An unknown tag, or a selective one with no links, matches nothing.
   if (tagFilter === null || tagFilter.candidateLinkIds?.length === 0) return { links: [] };
 
@@ -980,7 +1000,7 @@ export async function list(filter: ListFilter = {}, page: PageParams = {}): Prom
   // Pick the page's ids and sort keys first (an index walk that stops at the
   // LIMIT), then join back for the columns, so the wide ones are only read for
   // the rows that are returned.
-  const pageKeys = db
+  const pageKeys = exec
     .select({
       id: links.id,
       createdAt: links.createdAt,
@@ -991,7 +1011,7 @@ export async function list(filter: ListFilter = {}, page: PageParams = {}): Prom
     .orderBy(desc(links.createdAt), desc(links.id))
     .limit(limit + 1)
     .as('page_keys');
-  const rows = await db
+  const rows = await exec
     .select({ link: listRowColumns, createdAtText: pageKeys.createdAtText })
     .from(pageKeys)
     .innerJoin(links, eq(links.id, pageKeys.id))
@@ -1004,11 +1024,11 @@ export async function list(filter: ListFilter = {}, page: PageParams = {}): Prom
     hasMore && lastRow ? encodeListCursor(lastRow.createdAtText, lastRow.link.id) : undefined;
 
   const hydrated = await hydrateTags(
-    db,
+    exec,
     page_.map((row) => row.link),
   );
 
-  const snippets = await listSnippets(hydrated);
+  const snippets = await listSnippets(exec, hydrated);
   const resultRows = hydrated.map(({ extractedText: _extractedText, ...rest }) => ({
     ...rest,
     snippet: snippets.get(rest.id) ?? null,
@@ -1265,10 +1285,14 @@ export async function search(
   // description -> title) and the fixed headline options. `runUnionSearch`
   // now returns rows ALREADY shaped as `SearchResultRow` (extractedText
   // stripped, snippet + rank attached), so this returns its result directly.
-  const selectiveTag = query.trim() ? await hasSelectiveTagScope(requiredTagKeys(filter)) : false;
+  // A date-index walk can fill a chronological page and stop at LIMIT. Materializing thousands
+  // of candidates first would force PostgreSQL to sort them all.
+  const broadProbe =
+    sort === 'relevance' &&
+    !(query.trim() && (await hasSelectiveTagScope(requiredTagKeys(filter))));
   return runUnionSearch(whereLibrary(), tagSearchVector, query, tagScopeCondition, page, {
     indexedLibrary: true,
-    ...(selectiveTag ? { broadProbe: false } : {}),
+    broadProbe,
     extraConditions,
     sort,
     snippetFor: (tsQuery) => buildSnippetHeadline(tsQuery),
@@ -1309,16 +1333,14 @@ const TOP_TAGS_LIMIT = 20;
  * total, a per-`source_kind` breakdown, and the top `topTags` tags — the
  * SAME filters `list`/`search` apply (source/tags/since/until, plus an
  * optional full-text `query`), returning aggregate counts instead of rows.
- * No AI, no ranking decisions — three mechanical `count`/`group by` queries
+ * No AI, no ranking decisions — two mechanical `group by` queries
  * sharing one WHERE-condition builder with `list`/`search` so the "shape of
  * the corpus" a caller sees here always agrees with what `list`/`search`
  * would actually return for the same filter.
  *
- * Runs as three independent queries (total, bySource, topTags) rather than
- * one combined aggregate — each has its own `GROUP BY` shape (none, source,
- * tag), so folding them into a single round trip would need three separate
- * subqueries anyway; three plain queries are simpler and no slower at
- * personal-store scale.
+ * Runs as two independent queries (bySource, topTags) rather than one
+ * combined aggregate — their `GROUP BY` shapes differ (source, tag). `total`
+ * is the sum of the bySource groups, not a third query.
  */
 export async function countLinks(filter: CountFilter = {}): Promise<LinkCounts> {
   const tsQuery = filter.query ? sql`websearch_to_tsquery('english', ${filter.query})` : undefined;
@@ -1327,7 +1349,7 @@ export async function countLinks(filter: CountFilter = {}): Promise<LinkCounts> 
     : undefined;
 
   const tagIds = await resolveRequiredTagIds(requiredTagKeys(filter));
-  // An unknown tag matches no link: skip the three queries.
+  // An unknown tag matches no link: skip the queries.
   if (tagIds === null) return { total: 0, bySource: {}, topTags: [] };
   const source =
     tsQuery && filter.query
@@ -1344,11 +1366,7 @@ export async function countLinks(filter: CountFilter = {}): Promise<LinkCounts> 
   if (filter.until) sharedConditions.push(untilCondition(filter.until));
   sharedConditions.push(...requiredTagIdConditions(tagIds));
 
-  const [totalRows, bySourceRows, topTagRows] = await Promise.all([
-    db
-      .select({ total: sql<string>`count(*)` })
-      .from(source)
-      .where(whereLibrary(...sharedConditions)),
+  const [bySourceRows, topTagRows] = await Promise.all([
     db
       .select({ source: links.sourceKind, count: sql<string>`count(*)` })
       .from(source)
@@ -1368,13 +1386,17 @@ export async function countLinks(filter: CountFilter = {}): Promise<LinkCounts> 
       .limit(TOP_TAGS_LIMIT),
   ]);
 
+  // `source_kind` is NOT NULL, so the groups partition the matched rows: their sum is the total.
   const bySource: Record<string, number> = {};
+  let total = 0;
   for (const row of bySourceRows) {
-    bySource[row.source] = Number(row.count);
+    const count = Number(row.count);
+    bySource[row.source] = count;
+    total += count;
   }
 
   return {
-    total: Number(totalRows[0]?.total ?? '0'),
+    total,
     bySource,
     topTags: topTagRows.map((row) => ({ tag: row.tag, count: Number(row.count) })),
   };

@@ -77,11 +77,16 @@ describeIfPg('bounded library search candidates (Postgres)', () => {
    * full-scan oracle. `stage` is 0 (no probe), 1 (cheap probe only) or 2 (share-based probe in a
    * transaction); `transaction` is whether any BEGIN was issued.
    */
-  async function probeTerm(term: string, total: number, tag?: string) {
+  async function probeTerm(
+    term: string,
+    total: number,
+    tag?: string,
+    sort: 'relevance' | 'newest' | 'oldest' = 'relevance',
+  ) {
     const core = h.mod();
     // pool.query and transactions both run through Client.query on a checked-out client.
     const spy = vi.spyOn(Client.prototype, 'query');
-    const actual = await core.search(term, tag ? { tag } : {}, { limit: 20 });
+    const actual = await core.search(term, { ...(tag ? { tag } : {}), sort }, { limit: 20 });
     const queries = queryTexts(spy);
     spy.mockRestore();
     const expected = await core.runLegacyUnionSearch(
@@ -90,7 +95,7 @@ describeIfPg('bounded library search candidates (Postgres)', () => {
       term,
       tag ? tagScope(tag) : undefined,
       { limit: 20 },
-      { snippetFor: core.buildSnippetHeadline },
+      { snippetFor: core.buildSnippetHeadline, sort },
     );
     expect(actual).toEqual(expected);
     const counts = await core.countLinks({ query: term, ...(tag ? { tag } : {}) });
@@ -131,6 +136,18 @@ describeIfPg('bounded library search candidates (Postgres)', () => {
     for (const [term, total, candidatePath, stage] of cases) {
       const seen = await probeTerm(term, total);
       expect(seen, term).toEqual({ candidatePath, stage, transaction: stage === 2 });
+    }
+    for (const sort of ['newest', 'oldest'] as const) {
+      expect(await probeTerm('garden', 400, undefined, sort)).toEqual({
+        candidatePath: false,
+        stage: 1,
+        transaction: false,
+      });
+      expect(await probeTerm('rarexyz', 1, undefined, sort)).toEqual({
+        candidatePath: true,
+        stage: 1,
+        transaction: false,
+      });
     }
     // Negated and tag-only queries must agree with the full-scan oracle too.
     const core = h.mod();

@@ -1,7 +1,8 @@
 import { postgresReachable } from '@silo/db/test-support/disposable-database';
 import { sql } from 'drizzle-orm';
 import type { drizzle } from 'drizzle-orm/node-postgres';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { Client } from 'pg';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { setupPgHarness } from '../test-support/pg-harness.js';
 import type * as LinksOps from './links.js';
 import { LIST_SNIPPET_MAX_CHARS } from './list-snippet.js';
@@ -216,6 +217,63 @@ describeIfPg('list path (integration)', () => {
       expect(await walk({ tag: 'solo' }, 7)).toEqual([]);
       expect(await walk({ tags: ['rare', 'solo'] }, 7)).toEqual([]);
     }, 60_000);
+
+    it('reads one snapshot: a commit between the tag probe and the page does not leak into the row', async () => {
+      const target = await ops.createLink({
+        url: 'https://example.com/snapshot',
+        title: 'before',
+        sourceKind: 'link',
+        tags: ['probe'],
+      });
+
+      // Commit a retitle and a retag right after the tag probe returns and before the page statement is sent.
+      const commitBetween = async () => {
+        await rawDb.transaction(async (tx) => {
+          await tx.execute(sql`update links set title = 'after' where id = ${target.id}`);
+          await tx.execute(sql`delete from link_tags where link_id = ${target.id}`);
+          await tx.execute(sql`insert into tags (name, normalized_key) values ('moved', 'moved')`);
+          await tx.execute(sql`
+            insert into link_tags (link_id, tag_id)
+            select ${target.id}, id from tags where normalized_key = 'moved'`);
+        });
+      };
+      const originalQuery = Client.prototype.query as unknown as (...args: unknown[]) => unknown;
+      let committed = false;
+      const spy = vi.spyOn(Client.prototype, 'query').mockImplementation(function (
+        this: Client,
+        ...args: unknown[]
+      ) {
+        const result = originalQuery.apply(this, args);
+        const first = args[0];
+        const text = typeof first === 'string' ? first : (first as { text?: string })?.text;
+        if (!committed && text?.includes('cardinality(c.ids)')) {
+          committed = true;
+          return Promise.resolve(result).then(async (value) => {
+            await commitBetween();
+            return value;
+          });
+        }
+        return result;
+      } as never);
+
+      let page: Awaited<ReturnType<typeof LinksOps.list>>;
+      try {
+        page = await ops.list({ tag: 'probe' });
+      } finally {
+        spy.mockRestore();
+      }
+
+      expect(committed).toBe(true);
+      // The row and its tags both come from the probe's moment, so the row still met the filter.
+      expect(page.links.map((l) => [l.id, l.title, l.tags])).toEqual([
+        [target.id, 'before', ['probe']],
+      ]);
+      // A fresh read sees the committed change.
+      expect((await ops.list({ tag: 'probe' })).links).toEqual([]);
+      expect((await ops.list({ tag: 'moved' })).links.map((l) => [l.title, l.tags])).toEqual([
+        ['after', ['moved']],
+      ]);
+    });
 
     it('countLinks applies the same tag semantics, and an unknown tag counts zero', async () => {
       await link('both', ['x', 'y']);
