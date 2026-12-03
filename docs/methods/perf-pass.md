@@ -60,6 +60,16 @@ jq -r '.[] | [.id, .url] | @tsv' scripts/perf/public-pages.json |
   --public-pages /tmp/silo-public-pages --rounds 6 --reps 5 --out /tmp/silo-public-reader.json
 ```
 
+To separate Reader CPU time from VM scheduling delays, run the two production
+worker threads in adjacent pairs on each page. This command records both wall
+time and worker CPU, rotates page order, and checks the full output on every
+extraction. It does not need a database.
+
+```sh
+~/bin/heavy node scripts/perf/reader-cpu.mjs --before "$PREVIOUS" --after "$FINAL" \
+  --public-pages /tmp/silo-public-pages --rounds 8 --reps 3 --out /tmp/silo-reader-cpu.json
+```
+
 For Librarian and MCP, use the same harness checkout and rotate which revision
 runs first each round. `PG_ADMIN` must identify the loopback `/postgres` database.
 Librarian creates and drops a separate fixture database for each process. Each

@@ -355,22 +355,44 @@ function promptMetrics(wire) {
   };
 }
 
+function summarizeSql(samples) {
+  const { statements, messageUpserts } = samples[0];
+  for (const sample of samples) {
+    assert.equal(sample.statements, statements);
+    assert.equal(sample.messageUpserts, messageUpserts);
+  }
+  // IDs and runtime metadata can vary in length. Report the median and range of the observed bytes.
+  const bytes = (key) => samples.map((sample) => sample[key]).sort((a, b) => a - b);
+  const params = bytes('paramsJsonBytes');
+  const rows = bytes('rowsJsonBytes');
+  const index = Math.floor((samples.length - 1) / 2);
+  return {
+    statements,
+    messageUpserts,
+    paramsJsonBytes: params[index],
+    rowsJsonBytes: rows[index],
+    paramsJsonBytesRange: [params[0], params.at(-1)],
+    rowsJsonBytesRange: [rows[0], rows.at(-1)],
+  };
+}
+
 function summarize(runs) {
   const first = runs[0];
   const percentile = (key, fraction) =>
     runs.map((run) => run[key]).sort((a, b) => a - b)[Math.ceil(runs.length * fraction) - 1];
   for (const run of runs) {
     assert.equal(run.wireSha256, first.wireSha256, 'Provider body changed across identical trials');
-    assert.deepEqual(run.beforeProvider, first.beforeProvider, 'SQL before fetch changed');
-    assert.deepEqual(run.afterProvider, first.afterProvider, 'SQL after fetch changed');
   }
-  const { providerMs, totalMs, replayedPrefixHash, ...metrics } = first;
+  const { providerMs, totalMs, replayedPrefixHash, beforeProvider, afterProvider, ...metrics } =
+    first;
   return {
     providerMsP50: percentile('providerMs', 0.5),
     providerMsP95: percentile('providerMs', 0.95),
     totalMsP50: percentile('totalMs', 0.5),
     totalMsP95: percentile('totalMs', 0.95),
     ...metrics,
+    beforeProvider: summarizeSql(runs.map((run) => run.beforeProvider)),
+    afterProvider: summarizeSql(runs.map((run) => run.afterProvider)),
   };
 }
 
