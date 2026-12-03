@@ -44,6 +44,66 @@ import { generateChatTitle } from './title.js';
 
 afterEach(() => vi.clearAllMocks());
 describe('Librarian streaming', () => {
+  it('saves the reply and normalized rows without rewriting unchanged history', async () => {
+    vi.mocked(resolveAiFeatureCredential).mockResolvedValue(credential);
+    vi.mocked(getLibrarianToolSource).mockReturnValue(undefined);
+    vi.mocked(languageModelFor).mockReturnValue(
+      new MockLanguageModelV4({
+        doStream: async () => ({
+          stream: new ReadableStream({
+            start(c) {
+              c.enqueue({ type: 'text-start', id: 't' });
+              c.enqueue({ type: 'text-delta', id: 't', delta: 'New reply' });
+              c.enqueue({ type: 'text-end', id: 't' });
+              c.close();
+            },
+          }),
+        }),
+      }),
+    );
+    const response = await runLibrarian({
+      chatId: 'chat',
+      link: null,
+      messages: [
+        {
+          id: 'unchanged',
+          role: 'user',
+          parts: [{ text: 'An earlier question', type: 'text' }],
+          metadata: {},
+        },
+        {
+          id: 'retired-tool',
+          role: 'assistant',
+          parts: [
+            {
+              type: 'tool-retired',
+              toolCallId: 'old-call',
+              state: 'output-available',
+              input: {},
+              output: 'Old output',
+            },
+          ],
+          metadata: {},
+        },
+        { id: 'current', role: 'user', parts: [{ type: 'text', text: 'New question' }] },
+      ],
+    });
+    expect(await response.text()).toContain('data: [DONE]');
+    expect(saveChatMessages).toHaveBeenCalledExactlyOnceWith('chat', [
+      expect.objectContaining({
+        id: 'retired-tool',
+        parts: [expect.objectContaining({ type: 'dynamic-tool', toolName: 'retired' })],
+      }),
+      expect.objectContaining({ id: 'current' }),
+      expect.objectContaining({
+        role: 'assistant',
+        parts: expect.arrayContaining([
+          expect.objectContaining({ type: 'text', text: 'New reply' }),
+        ]),
+      }),
+    ]);
+  });
+
   it.each([
     [false, false, false, true],
     [false, true, false, false],
@@ -563,6 +623,9 @@ describe('Librarian streaming', () => {
     vi.mocked(resolveAiFeatureCredential).mockClear();
     const resumed = await runLibrarian({ chatId: 'chat', messages: saved, link: null });
     await resumed.text();
+    expect(saveChatMessages).toHaveBeenCalledWith('chat', [
+      expect.objectContaining({ id: assistant.id }),
+    ]);
     expect(resolveAiCredential).toHaveBeenCalledWith(credential.kind, credential.model.id);
     expect(resolveAiFeatureCredential).not.toHaveBeenCalled();
     if (approved) expect(call).toHaveBeenCalledExactlyOnceWith(name, input, undefined);

@@ -8,13 +8,22 @@ export async function registerLibrarianTools() {
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   await client.connect(clientTransport);
+  // This connection's tool definitions are fixed when its in-memory server starts.
+  const loadCatalog = async () =>
+    (await client.listTools()).tools.map((tool) => ({
+      name: tool.name,
+      description: tool.description ?? '',
+      inputSchema: tool.inputSchema,
+    }));
+  let catalog: ReturnType<typeof loadCatalog> | undefined;
   const source: LibrarianToolSource = {
-    list: async () =>
-      (await client.listTools()).tools.map((tool) => ({
-        name: tool.name,
-        description: tool.description ?? '',
-        inputSchema: tool.inputSchema,
-      })),
+    list: async () => {
+      catalog ??= loadCatalog().catch((error: unknown) => {
+        catalog = undefined;
+        throw error;
+      });
+      return structuredClone(await catalog);
+    },
     call: async (name, args, signal) => {
       const result = await client.callTool(
         { name, arguments: args },
@@ -36,6 +45,7 @@ export async function registerLibrarianTools() {
   return {
     source,
     close: async () => {
+      catalog = undefined;
       setLibrarianToolSource(undefined);
       await client.close();
       await server.close();
