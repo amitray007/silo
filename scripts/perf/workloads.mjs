@@ -1,7 +1,7 @@
 // Fixed workload list. Add or reweight here; `weight` is the share of the combined mix (a rough
 // "per 100 user actions" profile). Control workloads are expected to be unchanged by the PR
 // under test: they separate machine drift from real change. Edit CONTROLS if the PR touches them.
-import { DETAIL_INDEX, linkId, TAGS, TERMS } from './fixtures.mjs';
+import { DETAIL_INDEX, linkId, TAGS, TERMS, tagCatalog } from './fixtures.mjs';
 
 const MCP_INIT = {
   method: 'initialize',
@@ -78,7 +78,7 @@ const settingsOk = (pages) =>
 const zeroTotal = (pages) => (pages[0].total === 0 ? undefined : 'expected total 0');
 
 /** `expected` is the manifest's live-row tally, used to verify each count. */
-export function buildWorkloads(expected) {
+export function buildWorkloads(expected, encodeSearchCursor) {
   const home = links({ limit: '50' });
   const mediumLarge = search({ q: TERMS.medium, limit: '100' });
   const counted = (id, weight, path, expectTotal) =>
@@ -116,6 +116,18 @@ export function buildWorkloads(expected) {
       { maxReps: 2 },
     ),
     api(
+      'search.medium_late_newest',
+      'search',
+      0.25,
+      search({
+        q: TERMS.medium,
+        sort: 'newest',
+        limit: '100',
+        cursor: encodeSearchCursor(100 * Math.floor((expected.matches.medium - 1) / 100)),
+      }),
+      listed('results'),
+    ),
+    api(
       'search.mid_newest',
       'search',
       1,
@@ -145,6 +157,7 @@ export function buildWorkloads(expected) {
       search({ q: `${TERMS.medium} ${TERMS.mid}` }),
       listed('results'),
     ),
+    api('search.tag_only', 'search', 1, search({ q: tagCatalog()[3].name }), listed('results')),
     api('search.empty', 'search', 3, search({ q: TERMS.none }), empty('results')),
     counted('count.rare', 4, count({ q: TERMS.rare }), expected.matches.rare),
     counted('count.medium', 2, count({ q: TERMS.medium }), expected.matches.medium),
@@ -161,6 +174,12 @@ export function buildWorkloads(expected) {
       2,
       count({ q: TERMS.medium, until: '2000-01-01' }),
       zeroTotal,
+    ),
+    counted(
+      'count.date_wide',
+      0.5,
+      count({ q: TERMS.medium, since: '2000-01-01' }),
+      expected.matches.medium,
     ),
     api('count.empty', 'count', 2, count({ q: TERMS.none }), zeroTotal),
     mcp(

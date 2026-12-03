@@ -383,7 +383,10 @@ async function bench() {
   if (Number(count.rows[0].n) !== manifest.rows)
     throw new Error('links row count differs from the manifest');
   const only = opts.only ? new RegExp(opts.only) : undefined;
-  const workloads = buildWorkloads(manifest.expected).filter((w) => !only || only.test(w.id));
+  const { encodeSearchCursor } = await load('packages/core/src/links/pagination.ts');
+  const workloads = buildWorkloads(manifest.expected, encodeSearchCursor).filter(
+    (w) => !only || only.test(w.id),
+  );
   const services = createServices();
   const results = [];
   try {
