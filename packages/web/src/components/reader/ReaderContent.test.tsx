@@ -9,7 +9,7 @@ import { ReaderContent } from './ReaderContent';
 
 function renderPost(postedAt?: string) {
   const link = makeLink({
-    url: 'https://x.com/amitray007/status/1',
+    url: 'https://x.com/adalovelace/status/1',
     sourceData: { ...twitterSourceData, ...(postedAt && { postedAt }) },
   });
   return render(
@@ -38,7 +38,7 @@ describe('TweetCard', () => {
     const post = (id: string) =>
       makeLink({
         id,
-        url: 'https://x.com/amitray007/status/1',
+        url: 'https://x.com/adalovelace/status/1',
         sourceData: {
           ...twitterSourceData,
           mediaUrls: ['https://video.twimg.com/amplify_video/1/vid/clip.mp4'],
@@ -59,7 +59,7 @@ describe('TweetCard', () => {
 
   it("shows the author's picture through silo's proxy, never X directly", () => {
     const link = makeLink({
-      url: 'https://x.com/amitray007/status/1',
+      url: 'https://x.com/adalovelace/status/1',
       sourceData: {
         ...twitterSourceData,
         authorAvatarUrl: 'https://pbs.twimg.com/profile_images/1/face_200x200.jpg',
@@ -100,7 +100,7 @@ describe('Live Reader', () => {
   function show(
     respond: () => Response | Promise<Response>,
     link = stored,
-    props: { trashed?: boolean; topPlayerSrc?: string } = {},
+    props: { trashed?: boolean; topPlayerSrc?: string; showLive?: () => void } = {},
   ) {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL) => respond());
     vi.stubGlobal('fetch', fetchMock);
@@ -112,6 +112,70 @@ describe('Live Reader', () => {
     return { ...view, fetchMock };
   }
 
+  it.each([
+    [
+      'blocked',
+      'Blocked by the site',
+      'This site stopped Silo with a bot check. Silo saved the link and its details.',
+    ],
+    [
+      'paywalled',
+      'Behind a paywall',
+      'The site shows this article to subscribers only. Silo saved its details.',
+    ],
+  ] as const)('shows %s restriction below saved description', async (readerAccess, title, body) => {
+    show(
+      () => json({}, 404),
+      makeLink({
+        readerAccess,
+        extractedText: null,
+        description: 'Saved metadata',
+        captureStatus: 'bare',
+      }),
+      { showLive: vi.fn() },
+    );
+    expect(await screen.findByRole('heading', { name: title })).toBeTruthy();
+    expect(screen.getByText(body, { exact: false })).toBeTruthy();
+    expect(screen.getByText('Saved metadata')).toBeTruthy();
+    expect(Boolean(screen.queryByRole('button', { name: 'Show live page' }))).toBe(
+      readerAccess === 'paywalled',
+    );
+    expect(screen.getByRole('button', { name: 'Retry capture' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Open original' })).toBeTruthy();
+  });
+  it('labels a feed Reader without showing the blocked empty state', async () => {
+    show(() => json(reader), makeLink({ readerSource: 'feed', readerAccess: 'blocked' }));
+    expect(await screen.findByText("From the site's feed.")).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Blocked by the site' })).toBeNull();
+  });
+  it('drops the free-part notice when a paywalled Reader came from the feed', async () => {
+    show(() => json(reader), makeLink({ readerSource: 'feed', readerAccess: 'paywalled' }));
+    expect(await screen.findByText("From the site's feed.")).toBeTruthy();
+    expect(screen.queryByText(/Subscriber article/)).toBeNull();
+  });
+  it('labels a browser Reader and hides the paywall notice', async () => {
+    show(() => json(reader), makeLink({ readerSource: 'extension', readerAccess: 'paywalled' }));
+    expect(await screen.findByText('Saved from your browser.')).toBeTruthy();
+    expect(screen.queryByText(/Subscriber article/)).toBeNull();
+  });
+  it('links an archive Reader to its dated snapshot', async () => {
+    show(
+      () => json(reader),
+      makeLink({ readerSource: 'archive', readerSourceAt: '2026-10-16T18:10:59Z' }),
+    );
+    const anchor = await screen.findByRole('link', {
+      name: 'snapshot of 16 Oct 2026',
+    });
+    expect(anchor.getAttribute('href')).toContain('/20261016181059/https://');
+  });
+  it('labels the free part of a subscriber article', async () => {
+    show(() => json(reader), makeLink({ readerAccess: 'paywalled' }));
+    expect(
+      await screen.findByText(
+        /Subscriber article. Silo saved the part the site shows to everyone./,
+      ),
+    ).toBeTruthy();
+  });
   it.each([false, true])(
     'keeps the prose player unless a top player is rendered: %s',
     async (top) => {
@@ -179,7 +243,7 @@ describe('Live Reader', () => {
 
   it('does not ask for a Reader for an X post or a trashed link', async () => {
     const post = makeLink({
-      url: 'https://x.com/amitray007/status/1',
+      url: 'https://x.com/adalovelace/status/1',
       sourceData: twitterSourceData,
     });
     const first = show(() => json(reader), post);

@@ -8,6 +8,7 @@ const NOW = new Date(2026, 6, 5, 12, 0, 0); // 2026-07-05 noon, local time
 function link(overrides: Partial<LinkJson> & { id: string; createdAt: string }): LinkJson {
   return {
     url: 'https://example.com',
+    originalUrl: 'https://example.com',
     title: 'Example',
     description: null,
     imageUrl: null,
@@ -15,6 +16,9 @@ function link(overrides: Partial<LinkJson> & { id: string; createdAt: string }):
     extractedText: null,
     sourceKind: 'link',
     sourceData: { kind: 'link' },
+    readerAccess: null,
+    readerSource: null,
+    readerSourceAt: null,
     captureStatus: 'full',
     addedBy: 'user',
     source: 'unknown',
@@ -142,6 +146,7 @@ function trashLink(
 ): TrashLinkJson {
   return {
     url: 'https://example.com',
+    originalUrl: 'https://example.com',
     title: 'Example',
     description: null,
     imageUrl: null,
@@ -149,6 +154,9 @@ function trashLink(
     extractedText: null,
     sourceKind: 'link',
     sourceData: { kind: 'link' },
+    readerAccess: null,
+    readerSource: null,
+    readerSourceAt: null,
     captureStatus: 'full',
     addedBy: 'user',
     source: 'unknown',

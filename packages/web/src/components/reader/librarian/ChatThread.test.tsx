@@ -68,6 +68,31 @@ it('shows a muted Send until there is text', () => {
   expect(screen.queryByRole('status')).toBeNull();
 });
 
+it('releases the starter-action row after an answer with no follow-ups', () => {
+  client.clear();
+  const thread = (messages: UIMessage[]) => (
+    <ChatThread
+      chat={fakeChat({ messages })}
+      composer={composer()}
+      actions={[['summarize', 'Summarize']]}
+      emptyText="Empty"
+      header={null}
+    />
+  );
+  const view = render(thread([]));
+  expect(screen.getByRole('button', { name: 'Summarize' })).toBeTruthy();
+  view.rerender(
+    thread([
+      text('u', 'user', 'Summarize'),
+      {
+        ...text('a', 'assistant', 'Summary'),
+        metadata: { finalAnswer: true, suggestions: [] },
+      },
+    ]),
+  );
+  expect(view.container.querySelector('.silo-composer-chips')).toBeNull();
+});
+
 it('swaps Send for Stop while streaming, and Stop stops the stream', () => {
   const chat = fakeChat({ busy: true });
   mount(chat, 'next question');
@@ -608,11 +633,10 @@ it('hides follow-ups after a request error', async () => {
   fetcher.mockRestore();
 });
 
-it('keeps the chip row in the composer from the first pending frame to the ready answer', () => {
+it('shows the chip row only once the answer has suggestions', () => {
   client.clear();
   const view = mount(fakeChat({ busy: true, messages: [text('u', 'user', 'Hi')] }));
-  const row = document.querySelector('.silo-composer-chips');
-  expect(row).not.toBeNull();
+  expect(document.querySelector('.silo-composer-chips')).toBeNull();
   view.rerender(
     <ChatThread
       chat={fakeChat({
@@ -630,7 +654,7 @@ it('keeps the chip row in the composer from the first pending frame to the ready
       header={null}
     />,
   );
-  expect(document.querySelector('.silo-composer-chips')).toBe(row);
+  expect(document.querySelector('.silo-composer-chips')).not.toBeNull();
   expect(screen.getByRole('button', { name: 'Next' })).toBeTruthy();
 });
 
@@ -691,4 +715,71 @@ it('pages saved versions of the last answer and selects the neighbour', () => {
   expect(screen.getByText('Newer model')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Previous version' }));
   expect(selectVersion).toHaveBeenCalledWith('a0');
+});
+
+it('keeps a pinned log at the end when its own height shrinks, but leaves an unpinned log alone', () => {
+  const callbacks: ResizeObserverCallback[] = [];
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        callbacks.push(callback);
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  try {
+    const view = mount(fakeChat());
+    const log = screen.getByRole('log', { name: 'Messages' });
+    let height = 915;
+    Object.defineProperties(log, {
+      scrollHeight: { configurable: true, value: 1200 },
+      clientHeight: { configurable: true, get: () => height },
+    });
+    const resize = () =>
+      act(() => {
+        for (const callback of callbacks) callback([], {} as ResizeObserver);
+      });
+    resize();
+    log.scrollTop = 285;
+    fireEvent.scroll(log);
+    height = 520;
+    resize();
+    expect(log.scrollTop).toBe(1200);
+    expect(screen.queryByRole('button', { name: 'Jump to latest' })).toBeNull();
+    log.scrollTop = 100;
+    fireEvent.scroll(log);
+    height = 400;
+    resize();
+    expect(log.scrollTop).toBe(100);
+    view.unmount();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('retains answer text nodes across stream completion and a persisted assistant id', () => {
+  const thread = (busy: boolean, id: string) => (
+    <ChatThread
+      chat={fakeChat({
+        busy,
+        messages: [text('question', 'user', 'Why?'), text(id, 'assistant', 'A stable answer.')],
+      })}
+      composer={composer()}
+      actions={[]}
+      emptyText="Empty"
+      header={null}
+    />
+  );
+  const view = render(thread(true, 'streamed'));
+  const answer = view.container.querySelector('.silo-chat-answer');
+  if (!answer) throw new Error('Answer missing');
+  const walker = document.createTreeWalker(answer, NodeFilter.SHOW_TEXT);
+  const node = walker.nextNode();
+  if (!node) throw new Error('Answer text missing');
+  view.rerender(thread(false, 'stored'));
+  expect(node.isConnected).toBe(true);
+  expect(view.container.querySelector('.silo-chat-answer')).toBe(answer);
+  expect(screen.getByRole('button', { name: 'Copy answer' })).toBeTruthy();
 });

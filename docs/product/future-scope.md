@@ -60,11 +60,7 @@ These are things an agent (Claude over MCP) does; listed so we remember what the
 
 ### Reader on bot-walled sites
 
-- **Capture the rendered page from the user's own browser** (extension sends
-  the page HTML). Medium, NYT, realpython and Ars refuse both silo's fetch
-  and headless Chrome (403/405, tested 2026-10-28), so only the user's
-  logged-in browser can read them. Needs a decision on storing page HTML
-  sent by the client.
+- Capturing the page from the user's browser moved to `docs/methods/blocked-pages.md` (slice 3).
 - **Load images in the rendered page for exact sizes.** The browser path
   blocks images to save bandwidth, so an image sized only by publisher CSS
   (Troy Hunt's 400x147 Spotify badge, about 134px on the site) still shows
@@ -86,8 +82,7 @@ These are things an agent (Claude over MCP) does; listed so we remember what the
 - **WebSub push** instead of polling.
 - **Sites without a feed.** Watch page changes or sitemaps.
 - **X accounts and lists.** No free API and no RSS.
-- **Feed content as Reader text for page posts.** Use `content:encoded` when a regular page
-  fetch fails. Podcast/media show notes already use the feed content as Reader text.
+- Feed content as Reader text moved to `docs/methods/blocked-pages.md` (slice 2).
 
 ### Reader tools (parked from `docs/methods/reader-tools.md`, 2026-11-01)
 
@@ -109,3 +104,10 @@ These are things an agent (Claude over MCP) does; listed so we remember what the
 - **Resumable streams after a server restart** - an answer in flight during a restart is lost.
 - **More custom quick actions** (surfaced in slice 7, 2026-11-03) - prompt variables such as `{title}`, sharing actions, and saving a typed question as an action.
 - **Regenerate and answer feedback** (surfaced in `docs/methods/chat-look.md`, 2026-11-04) - regenerate the last answer; thumbs up/down once something reads the feedback.
+
+### Clean links (parked from `docs/methods/clean-links.md`, 2026-11-06)
+- **Respect the page's `rel=canonical`** - enrichment stores the page canonical, and the cleaner keeps a param that the page canonical keeps.
+- **One list for dedup and cleaning** - widen `canonicalize` to the cleaner's built-in list and backfill `canonical_url`, so a re-captured clean URL never duplicates a saved one.
+- **ClearURLs catalog and rule import or export** - large and regex-heavy, and its 2026 maintenance status is unconfirmed. Revisit if the curated list misses too much.
+- **Clean URLs in Librarian chat sources** - stored chat source parts keep the URL as captured. Backups and exports stay raw on purpose.
+- **Edit settings over MCP** - no setting is editable over MCP today, link-cleaning rules included. Agents can preview with `clean_url`.

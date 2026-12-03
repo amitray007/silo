@@ -15,6 +15,7 @@ describeMcpTool('silo_mcp_parity_test', 'MCP parity', (getContext) => {
       'add_link_tag',
       'archive_feed_post',
       'capture_link',
+      'clean_url',
       'create_tag',
       'delete_highlight',
       'delete_tag',
@@ -48,6 +49,63 @@ describeMcpTool('silo_mcp_parity_test', 'MCP parity', (getContext) => {
     ]);
   });
 
+  it('returns reader access and explains the free-text boundary', async () => {
+    const { core, client } = getContext();
+    const id = await seedLink(getContext, 'https://example.com/subscriber');
+    await core.recordReaderAccess(id, 'paywalled', new Date());
+    const result = await client.callTool({ name: 'get_link', arguments: { id } });
+    expect(result.structuredContent).toMatchObject({ id, readerAccess: 'paywalled' });
+    const { tools } = await client.listTools();
+    expect(tools.find((tool) => tool.name === 'get_link')?.description).toContain(
+      'with paywalled and page, the text is only the free part',
+    );
+  });
+
+  it('returns Reader provenance through get_link', async () => {
+    const { core, client } = getContext();
+    const id = await seedLink(getContext, 'https://example.com/archive');
+    await core.recordReader(
+      id,
+      {
+        status: 'reader',
+        reader: { contentHtml: '<p>Archived</p>', contentImages: [] },
+        readerSource: 'archive',
+        readerSourceAt: new Date('2026-10-16T18:10:59Z'),
+      },
+      new Date(),
+    );
+    const result = await client.callTool({ name: 'get_link', arguments: { id } });
+    expect(result.structuredContent).toMatchObject({
+      readerSource: 'archive',
+      readerSourceAt: '2026-10-16T18:10:59.000Z',
+    });
+    expect(JSON.stringify(result.content)).toContain('readerSource: archive');
+  });
+  it('returns browser provenance through get_link', async () => {
+    const { core, client } = getContext();
+    const id = await seedLink(getContext, 'https://example.com/browser');
+    await core.recordReader(
+      id,
+      {
+        status: 'reader',
+        reader: { contentHtml: '<p>Browser</p>', contentImages: [] },
+        readerSource: 'extension',
+      },
+      new Date(),
+    );
+    const result = await client.callTool({ name: 'get_link', arguments: { id } });
+    expect(result.structuredContent).toMatchObject({
+      readerSource: 'extension',
+      readerSourceAt: null,
+    });
+    expect(JSON.stringify(result.content)).toContain('readerSource: extension');
+  });
+  it('omits a null readerAccess from text summary', async () => {
+    const { client } = getContext();
+    const id = await seedLink(getContext, 'https://example.com/unrestricted');
+    const result = await client.callTool({ name: 'get_link', arguments: { id } });
+    expect(JSON.stringify(result.content)).not.toContain('readerAccess:');
+  });
   it('reads user and AI title provenance through get_link and list_links', async () => {
     const { core, pool, client } = getContext();
     const user = await seedLink(getContext, 'https://example.com/user-title');

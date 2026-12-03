@@ -6,6 +6,7 @@ import {
   useLayoutEffect,
   useRef,
 } from 'react';
+import { isTouchOnly } from '../../../lib/pointer';
 import { ReaderIcon } from '../ReaderIcon';
 
 /** The field stops growing here and scrolls: about four lines. */
@@ -19,8 +20,10 @@ export type QuickAction = readonly [id: string, label: string];
 
 /**
  * The one composer: a row of chips above one rounded autosizing field with the send arrow
- * inside it. While an answer streams, Stop takes the arrow's place as a small ink square. The selection surface, the dock and the Librarian page all use this, so a question
- * looks and behaves the same wherever it is typed. Enter sends; Shift+Enter adds a line.
+ * inside it. While an answer streams, Stop takes the arrow's place as a small ink square. The
+ * selection surface, the dock and the Librarian page all use this, so a question looks and
+ * behaves the same wherever it is typed. On a phone, where a finger is the only pointer, Enter
+ * adds a line and the button sends. Otherwise Enter sends and Shift+Enter adds a line.
  */
 export function Composer({
   value,
@@ -39,7 +42,6 @@ export function Composer({
   onSuggestion,
   onQuick,
   quickDisabled = false,
-  reserveChips = false,
   className,
 }: {
   value: string;
@@ -63,8 +65,6 @@ export function Composer({
   quick?: readonly QuickAction[];
   onQuick?: (id: string, label: string) => void;
   quickDisabled?: boolean;
-  /** Keep the chip row's height even when it is empty, so the field never jumps as chips come and go. */
-  reserveChips?: boolean;
   className?: string;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
@@ -77,10 +77,13 @@ export function Composer({
     input.style.height = `${Math.min(input.scrollHeight, MAX_FIELD)}px`;
   }, [value]);
   const send = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || isTouchOnly())
+      return;
     event.preventDefault();
     if (value.trim() && !sendDisabled) onSend();
   };
+  const showChips =
+    quick.length > 0 || suggestions?.status === 'pending' || (suggestions?.items?.length ?? 0) > 0;
   return (
     <form
       className={`silo-composer ${className ?? ''}`.trim()}
@@ -90,7 +93,7 @@ export function Composer({
         if (value.trim() && !sendDisabled) onSend();
       }}
     >
-      {(quick.length > 0 || suggestions || reserveChips) && (
+      {showChips && (
         <div className="silo-composer-chips">
           {quick.map(([id, text]) => (
             <button

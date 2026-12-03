@@ -1,6 +1,21 @@
 import type { UIMessage } from '@ai-sdk/react';
-import { memo, type SyntheticEvent, useCallback, useState } from 'react';
-import { type AnimateOptions, defaultRehypePlugins, Streamdown } from 'streamdown';
+import {
+  type CSSProperties,
+  memo,
+  type SyntheticEvent,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import {
+  type AnimateOptions,
+  Block,
+  type BlockProps,
+  defaultRehypePlugins,
+  Streamdown,
+} from 'streamdown';
+import { useChatAppearance } from '../../../lib/chatAppearance';
 import { copyLabel, useCopyFlash } from '../../SettingsTabs/copyFlash';
 import { ReaderIcon } from '../ReaderIcon';
 import { AnswerActions, type AnswerControls } from './AnswerActions';
@@ -39,6 +54,20 @@ const markdownComponents: NonNullable<React.ComponentProps<typeof Streamdown>['c
 /** Words fade in as they arrive; sd-fadeIn and the reduced-motion rule live in reader-librarian.css. */
 const wordFade: AnimateOptions = { animation: 'fadeIn', duration: 250, sep: 'word' };
 
+/** Streamdown drops its word spans at finish; retain the block's plugin so selected text stays put. */
+const NO_PLUGINS: NonNullable<BlockProps['rehypePlugins']> = [];
+
+function AnswerBlock({ animatePlugin, rehypePlugins = NO_PLUGINS, ...props }: BlockProps) {
+  const animation = useRef(animatePlugin);
+  if (animatePlugin) animation.current = animatePlugin;
+  const retained = animation.current;
+  const plugins = useMemo(
+    () => (!animatePlugin && retained ? [...rehypePlugins, retained.rehypePlugin] : rehypePlugins),
+    [animatePlugin, retained, rehypePlugins],
+  );
+  return <Block {...props} animatePlugin={retained ?? null} rehypePlugins={plugins} />;
+}
+
 // Streamdown 2.7.1 hides pan controls but keeps its wheel and pointer listeners active.
 function nativeDiagramScroll(event: SyntheticEvent) {
   if (event.target instanceof Element && event.target.closest('[data-streamdown="mermaid"]')) {
@@ -46,7 +75,7 @@ function nativeDiagramScroll(event: SyntheticEvent) {
   }
 }
 
-function UserMessage({ message }: { message: UIMessage }) {
+function UserMessage({ message, style }: { message: UIMessage; style: CSSProperties }) {
   const { copied, copyText } = useCopyFlash();
   const label = copyLabel(copied, 'Copy message');
   const text = message.parts
@@ -59,7 +88,7 @@ function UserMessage({ message }: { message: UIMessage }) {
       ? meta.quote.trim()
       : '';
   return (
-    <div className="silo-chat-message silo-chat-user">
+    <div className="silo-chat-message silo-chat-user" style={style}>
       <div className="silo-chat-bubble">
         <p>{text}</p>
         {quote && <blockquote className="silo-chat-quote">{quote}</blockquote>}
@@ -72,7 +101,7 @@ function UserMessage({ message }: { message: UIMessage }) {
           title={label}
           onClick={() => copyText(text)}
         >
-          <ReaderIcon name={copied === true ? 'check' : 'copy'} size={16} />
+          <ReaderIcon name={copied === true ? 'check' : 'copyRounded'} size={16} />
         </button>
       </div>
     </div>
@@ -175,6 +204,7 @@ export const ChatMessage = memo(function ChatMessage({
   controls?: AnswerControls | undefined;
   onApproval?: (response: { id: string; approved: boolean }) => void;
 }) {
+  const { style } = useChatAppearance();
   const [wasHeld, setWasHeld] = useState(false);
   const [resolved, setResolved] = useState<Record<string, string>>({});
   const resolve = useCallback(
@@ -185,14 +215,11 @@ export const ChatMessage = memo(function ChatMessage({
   const { steps, answer } = splitSteps(message);
   const plugins = useRichBlocks(message.role === 'user' ? '' : answer);
   if (held && !wasHeld) setWasHeld(true);
-  if (message.role === 'user') return <UserMessage message={message} />;
+  if (message.role === 'user') return <UserMessage message={message} style={style} />;
   const approving = isAwaitingApproval(message);
   const reasoning = held ? null : messageReasoning(message);
   return (
-    <div className="silo-chat-message silo-chat-assistant" data-streaming={streaming}>
-      <span className="silo-chat-avatar" aria-hidden="true">
-        <ReaderIcon name="librarian" size={16} />
-      </span>
+    <div className="silo-chat-message silo-chat-assistant" data-streaming={streaming} style={style}>
       <div className="silo-chat-assistant-body">
         {fixedTrace ? (
           <TurnTrace
@@ -227,6 +254,7 @@ export const ChatMessage = memo(function ChatMessage({
                   controls={false}
                   tableMaxHeight={0}
                   codeBlockMaxHeight={0}
+                  BlockComponent={AnswerBlock}
                   animated={wordFade}
                   isAnimating={streaming}
                   rehypePlugins={citationPlugins}

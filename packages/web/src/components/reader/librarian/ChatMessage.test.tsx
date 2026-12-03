@@ -307,7 +307,7 @@ it('keeps completed paragraphs and list numbering through streaming and completi
 });
 
 describe('chat look', () => {
-  it('shows the owner turn as a bubble and the Librarian answer as plain text beside its tile', () => {
+  it('shows the owner turn as a bubble and the Librarian answer as plain full-width text', () => {
     const user = render(
       <ChatMessage message={{ id: 'u', role: 'user', parts: [{ type: 'text', text: 'Why?' }] }} />,
     );
@@ -317,7 +317,7 @@ describe('chat look', () => {
     user.unmount();
     const { container } = render(<ChatMessage message={reply('Because.')} />);
     expect(container.querySelector('.silo-chat-bubble')).toBeNull();
-    expect(container.querySelector('.silo-chat-avatar svg')).toBeTruthy();
+    expect(container.querySelector('.silo-chat-avatar')).toBeNull();
     expect(container.querySelector('.silo-chat-assistant-body')?.textContent).toContain('Because.');
   });
 
@@ -587,6 +587,25 @@ describe('ChatMessage reasoning', () => {
     expect(screen.getByText('Weighing the two sources.')).toBeTruthy();
   });
 
+  it('folds the thought and the tools into one trace disclosure that opens both', () => {
+    const message = thinking('done', { reasoningMs: 1200 });
+    render(
+      <ChatMessage
+        message={{
+          ...message,
+          parts: [...message.parts.slice(0, 1), search('s1', 2), ...message.parts.slice(1)],
+        }}
+        fixedTrace
+      />,
+    );
+    const toggle = screen.getByRole('button', { name: 'Thought for 1s · Used 1 tool' });
+    expect(screen.getAllByRole('button', { name: /Thought|Used/ })).toHaveLength(1);
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText('Weighing the two sources.')).toBeTruthy();
+    expect(document.querySelector('.silo-steps-list')).toBeTruthy();
+  });
+
   it('says only "Thought" when no time was recorded', () => {
     render(<ChatMessage message={thinking('done')} />);
     expect(screen.getByRole('button', { name: 'Thought' })).toBeTruthy();
@@ -607,4 +626,29 @@ describe('ChatMessage reasoning', () => {
     expect(screen.queryByText('Thinking')).toBeNull();
     expect(screen.queryByText('Weighing the two sources.')).toBeNull();
   });
+});
+
+it.each([
+  'Select these words while the answer streams.',
+  '**Select these words** while the answer streams.\n\nAnother paragraph.',
+  '- Select these words\n- Keep this list',
+])('keeps selected text nodes at finish: %s', (answer) => {
+  const message = reply(answer);
+  const view = render(<ChatMessage message={message} streaming />);
+  const paragraph = view.container.querySelector('.silo-chat-answer :is(p, li)');
+  if (!paragraph) throw new Error('Answer paragraph missing');
+  const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+  const node = walker.nextNode();
+  if (!node) throw new Error('Answer text missing');
+  const selection = window.getSelection();
+  const range = document.createRange();
+  range.selectNodeContents(node);
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+  const selected = selection?.toString();
+  expect(selected).not.toBe('');
+  view.rerender(<ChatMessage message={{ ...message, metadata: { finalAnswer: true } }} />);
+  expect(node.isConnected).toBe(true);
+  expect(selection?.toString()).toBe(selected);
+  selection?.removeAllRanges();
 });

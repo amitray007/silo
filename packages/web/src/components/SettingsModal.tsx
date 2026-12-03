@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { ChunkErrorBoundary } from './ChunkErrorBoundary';
 import { ModalHeader, ModalShell } from './ModalShell';
 import { type SettingsTab, useSettings } from './SettingsContext';
@@ -23,11 +23,16 @@ const ReaderTab = lazy(() =>
   import('./SettingsTabs/ReaderTab').then((module) => ({ default: module.ReaderTab })),
 );
 
+const LinksTab = lazy(() =>
+  import('./SettingsTabs/LinksTab').then((module) => ({ default: module.LinksTab })),
+);
+
 const TABS: { key: SettingsTab; name: string }[] = [
   { key: 'plugins', name: 'Plugins' },
   { key: 'ai', name: 'AI' },
   { key: 'prefs', name: 'Preferences' },
   { key: 'reader', name: 'Reader' },
+  { key: 'links', name: 'Links' },
   { key: 'import', name: 'Import & export' },
   { key: 'access', name: 'Access' },
 ];
@@ -39,6 +44,12 @@ function SettingsTabStrip({
   tab: SettingsTab;
   onSelect: (t: SettingsTab) => void;
 }) {
+  // On a phone the strip scrolls sideways; keep the selected tab in view.
+  useEffect(() => {
+    document
+      .getElementById(`settings-tab-${tab}`)
+      ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [tab]);
   return (
     <div role="tablist" aria-label="Settings sections" className="silo-settings-tabs">
       <span className="silo-settings-nav-title">Settings</span>
@@ -87,6 +98,7 @@ const TAB_DESCRIPTIONS: Record<SettingsTab, string> = {
   ai: 'Optional AI features, using your own provider key.',
   prefs: 'How silo looks and how long it keeps things.',
   reader: 'How articles look and sound, on every device.',
+  links: 'Hide tracking parameters from the links silo shows and serves.',
   import: 'Move your library in and out.',
   access: 'Connect agents and other tools to silo.',
 };
@@ -102,6 +114,8 @@ function ActiveTabPanel({ tab }: { tab: SettingsTab }) {
       return <PreferencesTab />;
     case 'reader':
       return <ReaderTab />;
+    case 'links':
+      return <LinksTab />;
     case 'import':
       return <ImportExportTab />;
     case 'access':

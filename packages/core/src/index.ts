@@ -143,6 +143,7 @@ export {
   saveChatMessages,
   selectLibrarianVersion,
   streamLibrarianReply,
+  updateInitialChatTitle,
 } from './librarian/index.js';
 export { librarianMcpPersona, librarianPersona, promptVersion } from './librarian/persona.js';
 export {
@@ -173,6 +174,8 @@ export {
 // `createLink`/`findByCanonicalUrl`.
 export type { CanonicalizeResult } from './links/canonicalize.js';
 export { canonicalize } from './links/canonicalize.js';
+export type { LinkCleaning, UrlCleaner } from './links/clean-url.js';
+export { cleanUrl, LINK_CLEANING_DEFAULTS, loadUrlCleaner } from './links/clean-url.js';
 // Source detection (source-data/rich-previews slice): pure URL -> source-kind
 // classification (HN item / GitHub repo / YouTube video / plain link). Used
 // by `createLink` to auto-derive `sourceKind`, and re-run by the worker's
@@ -294,6 +297,14 @@ export {
   willDedupCapture,
 } from './links/links.js';
 export { type LiveReader, readLive, setLiveReader } from './links/live-reader.js';
+export {
+  cleanupPageSnapshots,
+  deletePageSnapshot,
+  fillPageMetadata,
+  getPageSnapshot,
+  savePageSnapshot,
+  setPageEnqueuer,
+} from './links/page-snapshots.js';
 export { getPreviewImageFields } from './links/preview-image.js';
 // Trash purge (U5): bounded, batched, unscheduled — see purgeTrash's doc
 // comment for the batching/termination argument. Scheduling (pg-boss) is a
@@ -333,9 +344,12 @@ export type { SourceData } from './links/source-data.js';
 export { sourceDataSchema, THREAD_SIDE_MAX, twitterThreadPostSchema } from './links/source-data.js';
 export {
   getStoredReader,
+  type ObservedReader,
+  type ReaderAccess,
   type ReaderExtraction,
   type ReaderRefresher,
   recordReader,
+  recordReaderAccess,
   refreshReader,
   runReaderBackfill,
   setReaderRefresher,
@@ -392,7 +406,7 @@ export {
 export type { ReaderPrefs, ReaderSettings } from './settings/reader.js';
 export { readerPatchSchema } from './settings/reader.js';
 export type { SettingKey, SettingsMap, SettingValue } from './settings/schema.js';
-export { SETTINGS_DEFAULTS } from './settings/schema.js';
+export { linkCleaningSchema, SETTINGS_DEFAULTS } from './settings/schema.js';
 export {
   getAllSettings,
   getSetting,

@@ -7,18 +7,15 @@
 }
 
 /* The dock turns into the player: the pill grows and holds the transport. */
-/* Both modes have a set width, so the pill animates between them. 456px is the width the five
-   tools fill (536px with Ask); a narrow pane clamps it. */
+/* Both modes have a set width, so the pill animates between them. Each shown tool adds 80px
+   (five fill 456px); feed posts and trash hide Highlight and Notes. A narrow pane clamps it. */
 .silo-reader-dock-pill {
   transition: width 260ms var(--ease-drawer);
 }
 .silo-reader-dock-pill[data-mode="tools"] {
-  width: 456px;
+  width: calc(56px + 80px * var(--dock-tools, 5));
   max-width: calc(100% - 24px);
-}
-/* The Librarian's Ask is a sixth tool. */
-.silo-reader-dock-pill[data-mode="tools"][data-ask="true"] {
-  width: 536px;
+  justify-content: center;
 }
 .silo-reader-dock-pill[data-mode="player"] {
   width: 600px;
@@ -275,6 +272,25 @@
     padding: 0 10px;
   }
   .silo-reader-dock-pill[data-mode="tools"][data-ask="true"] .silo-reader-docklabel {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* The same icons-only pill when the Librarian is off: five labelled tools overlap at 430px. */
+@media (max-width: 430px) {
+  .silo-reader-dock-pill[data-mode="tools"][data-ask="false"] {
+    justify-content: space-between;
+  }
+  .silo-reader-dock-pill[data-mode="tools"][data-ask="false"] .silo-reader-dockbtn {
+    min-width: 44px;
+    padding: 0 10px;
+  }
+  .silo-reader-dock-pill[data-mode="tools"][data-ask="false"] .silo-reader-docklabel {
     position: absolute;
     width: 1px;
     height: 1px;

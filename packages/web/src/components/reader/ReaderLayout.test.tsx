@@ -30,6 +30,7 @@ const settings: SettingsMap = {
   hoverPreview: true,
   reader: null,
   ai: { enabled: false, features: {} },
+  linkCleaning: { enabled: true, everySite: [], sites: [] },
   plugins: {
     hacker_news: { enabled: true, inline: true, hover: true, palette: true },
     twitter: { enabled: true, inline: true, hover: true, palette: true },
@@ -539,7 +540,7 @@ describe('reader content', () => {
   it.each([
     [hackerNewsSourceData, '342'],
     [githubSourceData, '58100'],
-    [twitterSourceData, 'Amit Ray'],
+    [twitterSourceData, 'Ada Lovelace'],
     [youtubeSourceData, 'Fireship'],
   ] as const)('renders captured %s data', async (sourceData, text) => {
     renderReader({ live: [makeLink({ ...a, sourceData })], route: '/?link=a' });
@@ -562,7 +563,7 @@ describe('reader content', () => {
     const capturing = reader().getByRole('status', { name: 'Capturing page' });
     expect(capturing.textContent).toBe('');
     expect(capturing.querySelectorAll('.silo-reader-skeleton').length).toBeGreaterThan(4);
-    expect(reader().getByText('◆ Added by Claude')).toBeDefined();
+    expect(reader().getByText('Saved by an agent')).toBeDefined();
     expect(reader().getByText('Capturing').className).toBe('silo-sr-only');
     expect(document.querySelector('.silo-reader-source[data-capturing]')).not.toBeNull();
   });
@@ -1358,6 +1359,26 @@ it('opens phone tag management from the collection menu and restores focus on cl
     'false',
   );
   expect(document.activeElement).toBe(collection);
+});
+
+it('opens the phone drawer from the sidebar button and returns focus to it on close', async () => {
+  const media = window.matchMedia;
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...media(query),
+    matches: query === layoutMedia.phone || query === layoutMedia.fullWindowReader,
+  }));
+  renderReader();
+  await screen.findByText('First link');
+  const button = screen.getByRole('button', { name: 'Open menu' });
+  fireEvent.click(button);
+  expect(screen.getByRole('navigation', { name: 'Sidebar' }).getAttribute('data-open')).toBe(
+    'true',
+  );
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(screen.getByRole('navigation', { name: 'Sidebar' }).getAttribute('data-open')).toBe(
+    'false',
+  );
+  expect(document.activeElement).toBe(button);
 });
 
 it('opens the Type sheet from the dock, applies and persists settings, and closes on Escape', async () => {
