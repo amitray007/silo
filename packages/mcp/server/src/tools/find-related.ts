@@ -1,8 +1,13 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { findRelated, loadUrlCleaner } from '@silo/core';
+import { findRelated } from '@silo/core';
 import { z } from 'zod';
-import { snippetLinkShape, toRankedResultLine, toSnippetLinkContent } from './link-shape.js';
+import {
+  loadDiscoveryUrlCleaner,
+  snippetLinkShape,
+  toRankedResultLine,
+  toSnippetLinkContent,
+} from './link-shape.js';
 
 /**
  * `find_related`'s per-result output shape (agent-navigation slice U4): the
@@ -90,7 +95,7 @@ export function registerFindRelated(server: McpServer): void {
     },
     async ({ id, limit }): Promise<CallToolResult> => {
       const rows = await findRelated(id, limit);
-      const cleaner = await loadUrlCleaner();
+      const cleaner = await loadDiscoveryUrlCleaner(rows);
       const results = rows.map((row) => ({
         ...toSnippetLinkContent(row, cleaner),
         rank: row.rank,

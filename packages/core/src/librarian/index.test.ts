@@ -65,7 +65,19 @@ suite('Librarian persistence', () => {
       parts: [{ type: 'text', text: 'First' }],
       metadata: { suggestions: [{ kind: 'ask', text: 'First suggestion' }] },
     };
-    await c.saveChatMessages(chat.id, [user, answer]);
+    const earlierTurn = [
+      {
+        id: 'earlier-user',
+        role: 'user' as const,
+        parts: [{ type: 'text', text: 'Earlier question' }],
+      },
+      {
+        id: 'earlier-answer',
+        role: 'assistant' as const,
+        parts: [{ type: 'text', text: 'Earlier answer' }],
+      },
+    ];
+    await c.saveChatMessages(chat.id, [...earlierTurn, user, answer]);
     const regenerate = { trigger: 'regenerate' as const, messageId: answer.id };
     expect(
       await c.streamLibrarianReply({
@@ -85,7 +97,8 @@ suite('Librarian persistence', () => {
     const request = runner.mock.calls.at(-1)?.[0] as
       | import('./ports.js').LibrarianRequest
       | undefined;
-    expect(request?.messages).toEqual([user]);
+    expect(request?.messages).toEqual([...earlierTurn, user]);
+    expect(request?.replacing).toEqual(answer);
     expect(request?.model).toBeUndefined();
     expect(await c.selectLibrarianVersion(chat.id, answer.id, 'missing')).toMatchObject({
       code: 'busy',
@@ -356,6 +369,25 @@ suite('Librarian persistence', () => {
       { id: 'later', role: 'user', parts: [{ type: 'text', text: 'Different title' }] },
     ]);
     expect((await c.getChat(chat.id))?.chat.title).toBe('x'.repeat(60));
+    await c.deleteChat(chat.id);
+  });
+  it('uses the first stored user message when a placeholder still needs a title', async () => {
+    const c = h.mod();
+    const chat = await c.createChat();
+    if (!chat) throw new Error('missing chat');
+    const first = { id: 'untitled-u1', role: 'user' as const, parts: [] };
+    await c.saveChatMessages(chat.id, [first]);
+    await c.saveChatMessages(chat.id, [
+      { ...first, parts: [{ type: 'text', text: 'First question' }] },
+      { id: 'untitled-u2', role: 'user', parts: [{ type: 'text', text: 'Second question' }] },
+    ]);
+    expect((await c.getChat(chat.id))?.chat.title).toBe('New chat');
+    await c.saveChatMessages(chat.id, [
+      { id: 'untitled-a1', role: 'assistant', parts: [{ type: 'text', text: 'Answer' }] },
+    ]);
+    const saved = await c.getChat(chat.id);
+    expect(saved?.chat.title).toBe('First question');
+    expect(saved?.messageSeqs).toEqual([1, 2, 3]);
     await c.deleteChat(chat.id);
   });
   it('rejects invalid parts and foreign ids without saving or running', async () => {

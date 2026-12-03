@@ -37,6 +37,7 @@
     "metascraper-publisher": "catalog:",
     "metascraper-title": "catalog:",
     "metascraper-url": "catalog:",
+    "parse5": "8.0.1",
     "pg-boss": "catalog:",
     "playwright-core": "1.64.1",
     "temml": "catalog:",

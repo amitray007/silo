@@ -177,7 +177,10 @@ export function registerFaviconRoutes(app: Hono): void {
       cacheSet(domain, entry);
     }
     if (!entry.icon) {
-      return c.json({ error: 'not_found', message: 'Favicon unavailable' }, 404);
+      const remainingMs = Math.max(0, entry.ts + MISS_TTL_MS - Date.now());
+      return c.json({ error: 'not_found', message: 'Favicon unavailable' }, 404, {
+        'Cache-Control': `public, max-age=${Math.ceil(remainingMs / 1000)}`,
+      });
     }
     return withETag(
       servedImageResponse(entry.icon.bytes, entry.icon.contentType),

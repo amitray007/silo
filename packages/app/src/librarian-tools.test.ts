@@ -1,3 +1,4 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { runMigrations } from '@silo/db/migrate';
 import {
   createDisposableDatabase,
@@ -5,7 +6,7 @@ import {
 } from '@silo/db/test-support/disposable-database';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const suite = postgresReachable() ? describe : describe.skip;
 suite('in-memory Librarian MCP', () => {
@@ -25,6 +26,24 @@ suite('in-memory Librarian MCP', () => {
     await handle?.close();
     await db?.pool.end();
     drop?.();
+  });
+  it('retries a failed discovery and shares one successful request between callers', async () => {
+    const list = vi
+      .spyOn(Client.prototype, 'listTools')
+      .mockRejectedValueOnce(new Error('offline'));
+    try {
+      await expect(handle.source.list()).rejects.toThrow('offline');
+      const [first, second] = await Promise.all([handle.source.list(), handle.source.list()]);
+      expect(list).toHaveBeenCalledTimes(2);
+      expect(first).toEqual(second);
+      const spec = first.find((tool) => tool.name === 'get_link');
+      if (!spec) throw new Error('missing get_link');
+      spec.inputSchema.description = 'modified by caller';
+      expect(await handle.source.list()).toEqual(second);
+      expect(list).toHaveBeenCalledTimes(2);
+    } finally {
+      list.mockRestore();
+    }
   });
   it('lists all 35 tools and calls get_link against a seeded database', async () => {
     const tools = await handle.source.list();

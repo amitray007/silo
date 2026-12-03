@@ -1,5 +1,5 @@
 import { db, links } from '@silo/db';
-import { asc, desc, sql } from 'drizzle-orm';
+import { asc, desc, eq, sql } from 'drizzle-orm';
 import {
   decodeSearchCursor,
   effectiveLimit,
@@ -194,6 +194,13 @@ type SubstringSide = {
 };
 
 /**
+ * The search select list: `listColumns` minus `extracted_text`. The body is never returned
+ * (a `snippet` replaces it), and SQL still reads the column for ranking and `ts_headline`
+ * without shipping it to Node. Callers join through `links`, so those expressions are unaffected.
+ */
+const { extractedText: _extractedText, ...searchColumns } = listColumns;
+
+/**
  * A search result page — one row per matched link, ranked, with `rank`
  * reattached and `extractedText` stripped in favor of a query-focused
  * `snippet` (agent-navigation slice U2 — see `links.ts`'s `SearchResultRow`
@@ -266,6 +273,11 @@ export type UnionSearchOptions = {
    * contributes no candidates), never an error.
    */
   ftsOnly?: boolean;
+  /**
+   * For a selective tag or chronological order, stop after the cheap probe. A common term can
+   * then use the tag or date index directly.
+   */
+  broadProbe?: boolean;
 };
 
 /**
@@ -457,19 +469,72 @@ export async function runUnionSearch(
 
   const orderBy = resolveOrderBy(options.sort, ftsMatchedFlag, combinedRankTerm, similarityTerm);
 
-  const rows = await db
-    .select({ link: listColumns, rank, snippet })
-    .from(
-      options.indexedLibrary && fts
-        ? await librarySearchSource(sanitized, fts.tsQuery, substring?.match)
-        : links,
-    )
-    .where(andAll(basePredicate, unionMatch, scopeCondition, ...(options.extraConditions ?? [])))
-    .orderBy(...orderBy)
-    .limit(limit + 1)
-    .offset(offset);
+  const source =
+    options.indexedLibrary && fts
+      ? await librarySearchSource(sanitized, fts.tsQuery, substring?.match, {
+          broadProbe: options.broadProbe !== false,
+        })
+      : links;
+  const where = andAll(
+    basePredicate,
+    unionMatch,
+    scopeCondition,
+    ...(options.extraConditions ?? []),
+  );
+  const projection = { link: searchColumns, rank, snippet };
+
+  const rows = await selectPage({
+    source,
+    where,
+    orderBy,
+    projection,
+    limit: limit + 1,
+    offset,
+    sort: options.sort,
+  });
 
   return toPage(rows, limit, offset);
+}
+
+type PageQuery = {
+  source: Awaited<ReturnType<typeof librarySearchSource>>;
+  sort: UnionSearchOptions['sort'];
+  where: SqlFragment;
+  orderBy: SqlFragment[];
+  projection: {
+    link: typeof searchColumns;
+    rank: SqlNumberFragment;
+    snippet: SqlTextOrNullFragment;
+  };
+  limit: number;
+  offset: number;
+};
+
+function selectPage({ source, where, orderBy, projection, limit, offset, sort }: PageQuery) {
+  if (offset === 0 || (sort !== 'newest' && sort !== 'oldest')) {
+    return db
+      .select(projection)
+      .from(source)
+      .where(where)
+      .orderBy(...orderBy)
+      .limit(limit)
+      .offset(offset);
+  }
+  // Apply the chronological offset before computing rank, snippet and the wide projection.
+  // Joining back can reorder the page, so apply the same date and id ordering on the outside.
+  const pageIds = db
+    .select({ id: links.id })
+    .from(source)
+    .where(where)
+    .orderBy(...orderBy)
+    .limit(limit)
+    .offset(offset)
+    .as('page_ids');
+  return db
+    .select(projection)
+    .from(pageIds)
+    .innerJoin(links, eq(links.id, pageIds.id))
+    .orderBy(...orderBy);
 }
 
 /**
@@ -566,7 +631,7 @@ function andAll(base: SqlFragment, ...rest: ReadonlyArray<SqlFragment | undefine
 }
 
 async function toPage(
-  rows: { link: LinkSummary; rank: number; snippet: string | null }[],
+  rows: { link: Omit<LinkSummary, 'extractedText'>; rank: number; snippet: string | null }[],
   limit: number,
   offset: number,
 ): Promise<SearchRankedPage> {
@@ -578,13 +643,14 @@ async function toPage(
     db,
     page_.map((row) => row.link),
   );
-  // Strip `extractedText` and attach `rank`/`snippet` here, ONCE, so both
-  // callers (`search`, `searchTrash`) get the final `SearchResultRow` shape
-  // directly — see `SearchRankedPage`'s doc comment for why this now equals
-  // `links.ts`'s `SearchPage`/`SearchResultRow`.
-  const results = hydrated.map((link, i) => {
-    const { extractedText, ...rest } = link;
-    return { ...rest, rank: page_[i]?.rank ?? 0, snippet: page_[i]?.snippet ?? null };
-  });
+  // Attach `rank`/`snippet` here, ONCE, so both callers (`search`, `searchTrash`) get the
+  // final `SearchResultRow` shape directly — see `SearchRankedPage`'s doc comment for why
+  // this now equals `links.ts`'s `SearchPage`/`SearchResultRow`. `extractedText` was never
+  // selected (see `searchColumns`).
+  const results = hydrated.map((link, i) => ({
+    ...link,
+    rank: page_[i]?.rank ?? 0,
+    snippet: page_[i]?.snippet ?? null,
+  }));
   return nextCursor === undefined ? { results } : { results, nextCursor };
 }

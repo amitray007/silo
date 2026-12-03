@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   getSetting,
   librarianMessageSchema,
@@ -189,7 +190,13 @@ export async function runLibrarian(request: LibrarianRequest): Promise<Response>
           } else if (!request.transient)
             await saveChatMessages(
               request.chatId,
-              messages.map((message) => librarianMessageSchema.parse(message)),
+              messages
+                .map((message) => librarianMessageSchema.parse(message))
+                .filter((message, index) => {
+                  const previous = request.messages[index];
+                  // Keep SDK normalizations and the existing null-to-empty metadata merge.
+                  return previous?.metadata == null || !isDeepStrictEqual(previous, message);
+                }),
             );
         } finally {
           request.endRun?.();

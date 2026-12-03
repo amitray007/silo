@@ -29,6 +29,7 @@ WORKDIR /app
 # lockfile is stale rather than silently resolving a different tree.
 FROM base AS deps
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
+COPY patches/ ./patches/
 # Workspace package manifests (globbed by path so the install graph is complete
 # before any source is copied). Keep in sync with pnpm-workspace.yaml's globs.
 COPY packages/ ./packages/

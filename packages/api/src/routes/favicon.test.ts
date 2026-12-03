@@ -234,6 +234,7 @@ describe('GET /api/favicon (unit)', () => {
 
       const first = await app.request('/api/favicon?domain=none.example');
       expect(first.status).toBe(404);
+      expect(first.headers.get('cache-control')).toBe('public, max-age=3600');
       expect(((await first.json()) as { error: string }).error).toBe('not_found');
       const second = await app.request('/api/favicon?domain=none.example');
       expect(second.status).toBe(404);
@@ -250,7 +251,11 @@ describe('GET /api/favicon (unit)', () => {
         const finder = vi.fn(async (): Promise<string[]> => []);
         setSiteIconFinder(finder);
         await app.request('/api/favicon?domain=retry.example');
-        vi.setSystemTime(Date.now() + 61 * 60 * 1000);
+        vi.setSystemTime(Date.now() + 59 * 60 * 1000);
+        const cached = await app.request('/api/favicon?domain=retry.example');
+        expect(cached.headers.get('cache-control')).toBe('public, max-age=60');
+        expect(finder).toHaveBeenCalledTimes(1);
+        vi.setSystemTime(Date.now() + 2 * 60 * 1000);
         await app.request('/api/favicon?domain=retry.example');
         expect(finder).toHaveBeenCalledTimes(2);
       } finally {

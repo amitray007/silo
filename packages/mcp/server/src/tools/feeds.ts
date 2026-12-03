@@ -3,7 +3,6 @@ import {
   deleteFeed,
   listFeedPosts,
   listFeedsPage,
-  loadUrlCleaner,
   normalizeFeedUrl,
   type PageParams,
   refreshFeed,
@@ -20,7 +19,7 @@ import {
   toFeedContent,
   toolError,
 } from './feed-result.js';
-import { snippetLinkShape, toSnippetLinkContent } from './link-shape.js';
+import { loadDiscoveryUrlCleaner, snippetLinkShape, toSnippetLinkContent } from './link-shape.js';
 import { registerSearchFeedPosts } from './search-feed-posts.js';
 
 const pageShape = {
@@ -90,7 +89,7 @@ function registerFeedReads(server: McpServer): void {
     ({ feedId, tab, limit, cursor }) =>
       runFeedTool(async () => {
         const page = await listFeedPosts(feedId, { ...pageParams(limit, cursor), tab });
-        const cleaner = await loadUrlCleaner();
+        const cleaner = await loadDiscoveryUrlCleaner(page.links);
         const posts = page.links.map((link) => ({
           ...toSnippetLinkContent(link, cleaner),
           feedId,

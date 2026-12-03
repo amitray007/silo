@@ -1,6 +1,7 @@
 import { librarianChats as chats, db, links, librarianMessages as messages } from '@silo/db';
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import { isAiFeatureOn, resolveAiCredential } from '../ai/status.js';
+import type { Executor } from '../links/executor.js';
 import { decodeListCursor, encodeListCursor } from '../links/pagination.js';
 import { resolveAction, resolveMessageAction } from './action-resolution.js';
 import { isApprovalContinuation } from './approval.js';
@@ -73,6 +74,14 @@ export async function listChats({
     nextCursor: rows.length > size && last ? encodeListCursor(last.timestamp, last.chat.id) : null,
   };
 }
+function toLibrarianMessage({
+  id,
+  role,
+  parts,
+  metadata,
+}: Pick<typeof messages.$inferSelect, 'id' | 'role' | 'parts' | 'metadata'>) {
+  return { id, role, parts, ...(metadata === null ? {} : { metadata }) };
+}
 export async function getChat(id: string) {
   const [chat] = await db.select().from(chats).where(eq(chats.id, id));
   if (!chat) return null;
@@ -85,13 +94,27 @@ export async function getChat(id: string) {
     chat,
     summarizedCount: stored.filter((message) => message.seq <= chat.summaryThrough).length,
     messageSeqs: stored.map((message) => message.seq),
-    messages: stored.map(({ id, role, parts, metadata }) => ({
-      id,
-      role,
-      parts,
-      ...(metadata === null ? {} : { metadata }),
-    })),
+    messages: stored.map(toLibrarianMessage),
   };
+}
+async function getChatForTurn(id: string) {
+  const [chat] = await db
+    .select({ title: chats.title, linkId: chats.linkId })
+    .from(chats)
+    .where(eq(chats.id, id));
+  if (!chat) return null;
+  const latest = await db
+    .select({
+      id: messages.id,
+      role: messages.role,
+      parts: messages.parts,
+      metadata: messages.metadata,
+    })
+    .from(messages)
+    .where(eq(messages.chatId, id))
+    .orderBy(desc(messages.seq))
+    .limit(2);
+  return { chat, messages: latest.reverse().map(toLibrarianMessage) };
 }
 export async function saveChatSummary(chatId: string, summary: string, throughSeq: number) {
   await db
@@ -102,7 +125,7 @@ export async function saveChatSummary(chatId: string, summary: string, throughSe
 export async function deleteChat(id: string) {
   await db.delete(chats).where(eq(chats.id, id));
 }
-function messageTitle(message: LibrarianMessage): string {
+function messageTitle(message: Pick<LibrarianMessage, 'parts' | 'metadata'>): string {
   const metadata = message.metadata as { action?: unknown; quote?: unknown } | undefined;
   if (metadata?.action && typeof metadata.quote === 'string')
     return metadata.quote.trim().slice(0, 60);
@@ -119,6 +142,23 @@ function messageTitle(message: LibrarianMessage): string {
   }
   return '';
 }
+async function fallbackChatTitle(
+  tx: Executor,
+  chatId: string,
+  incoming: LibrarianMessage[],
+  hasStoredMessages: boolean,
+): Promise<string> {
+  const [stored] = hasStoredMessages
+    ? await tx
+        .select({ parts: messages.parts, metadata: messages.metadata })
+        .from(messages)
+        .where(and(eq(messages.chatId, chatId), eq(messages.role, 'user')))
+        .orderBy(asc(messages.seq))
+        .limit(1)
+    : [];
+  const first = stored ?? incoming.find((message) => message.role === 'user');
+  return first ? messageTitle(first) : '';
+}
 export async function saveChatMessages(
   chatId: string,
   incoming: LibrarianMessage[],
@@ -127,10 +167,14 @@ export async function saveChatMessages(
     const [chat] = await tx.select().from(chats).where(eq(chats.id, chatId)).for('update');
     if (!chat) return;
     const stored = await tx
-      .select()
+      .select({ id: messages.id, seq: messages.seq })
       .from(messages)
       .where(eq(messages.chatId, chatId))
       .orderBy(asc(messages.seq));
+    const title =
+      chat.title === PLACEHOLDER
+        ? await fallbackChatTitle(tx, chatId, incoming, stored.length > 0)
+        : '';
     let seq = (stored.at(-1)?.seq ?? 0) + 1;
     const sequences = new Map(stored.map((message) => [message.id, message.seq]));
     for (const message of incoming) {
@@ -155,14 +199,11 @@ export async function saveChatMessages(
           setWhere: eq(messages.chatId, chatId),
         });
     }
-    const first = stored.find((m) => m.role === 'user') ?? incoming.find((m) => m.role === 'user');
     await tx
       .update(chats)
       .set({
         updatedAt: new Date(),
-        ...(chat.title === PLACEHOLDER && first && messageTitle(first)
-          ? { title: messageTitle(first) }
-          : {}),
+        ...(title ? { title } : {}),
       })
       .where(eq(chats.id, chatId));
   });
@@ -187,7 +228,7 @@ export async function updateInitialChatTitle(
   return rows.length > 0;
 }
 async function resolveTurn(
-  stored: NonNullable<Awaited<ReturnType<typeof getChat>>>,
+  recent: readonly LibrarianMessage[],
   incoming: LibrarianMessage | undefined,
   regenerate: import('zod').z.infer<typeof regenerateRequestSchema> | undefined,
 ) {
@@ -195,13 +236,13 @@ async function resolveTurn(
   let replacing: LibrarianMessage | undefined;
   let selected: Awaited<ReturnType<typeof resolveAiCredential>>;
   if (regenerate) {
-    const last = stored.messages.at(-1);
+    const last = recent.at(-1);
     if (!last || last.id !== regenerate.messageId || last.role !== 'assistant')
       return { code: 'invalid_message' } as const;
     if (last.parts.some((p) => (p as { state?: string }).state === 'approval-requested'))
       return { code: 'approval_pending' } as const;
     replacing = last;
-    message = stored.messages.at(-2);
+    message = recent.at(-2);
     if (message?.role !== 'user') return { code: 'invalid_message' } as const;
     if (regenerate.model) {
       selected = await resolveAiCredential(regenerate.model.provider, regenerate.model.id);
@@ -234,7 +275,7 @@ async function replyContext(
   };
 }
 function initialTitleCandidate(
-  stored: NonNullable<Awaited<ReturnType<typeof getChat>>>,
+  stored: NonNullable<Awaited<ReturnType<typeof getChatForTurn>>>,
   saved: NonNullable<Awaited<ReturnType<typeof getChat>>>,
   message: LibrarianMessage,
   regenerate: boolean,
@@ -272,11 +313,11 @@ export async function streamLibrarianReply({
     return { ok: false, code } as const;
   }
   try {
-    const stored = await getChat(chatId);
+    const stored = await getChatForTurn(chatId);
     if (!stored) return fail('not_found');
     const runner = getLibrarianRunner();
     if (!runner) return fail('unavailable');
-    const turn = await resolveTurn(stored, incoming, regenerate);
+    const turn = await resolveTurn(stored.messages, incoming, regenerate);
     if ('code' in turn) return fail(turn.code);
     const { message, replacing, selected } = turn;
     if (!message) return fail('invalid_message');

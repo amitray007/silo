@@ -182,11 +182,19 @@ async function expandGists(container: HTMLElement): Promise<void> {
 }
 
 const TEX_BODY_LIMIT = 10_000;
+const TEX_NODE_LIMIT = 100 * 1024;
 const TEX_DOCUMENT_LIMIT = 200 * 1024;
 const TEX_ATTEMPT_LIMIT = 2_000;
+const TEX_OPENER = /(?<!\\)(?:\$\$|\\\[|\\\(|\$)/;
 interface TexBudget {
   attempts: number;
   bytes: number;
+  /**
+   * Bound once per run: jsdom's document named-property proxy rescans the whole document on
+   * each `document.create*` lookup after a mutation, which is quadratic in a conversion loop.
+   */
+  createFragment: () => DocumentFragment;
+  createTemplate: () => HTMLTemplateElement;
 }
 
 /** Search only a bounded window, including the closing delimiter. */
@@ -212,9 +220,9 @@ function texBody(text: string, start: number, opener: string) {
 
 function convertText(node: Text, budget: TexBudget): void {
   const text = node.data;
-  if (text.length > 100 * 1024 || Buffer.byteLength(text) > 100 * 1024) return;
-  const fragment = node.ownerDocument.createDocumentFragment();
-  const openers = /(?<!\\)(\$\$|\\\[|\\\(|\$)/g;
+  if (Buffer.byteLength(text) > TEX_NODE_LIMIT) return;
+  let fragment: DocumentFragment | undefined;
+  const openers = new RegExp(TEX_OPENER, 'g');
   let end = 0;
   let match: RegExpExecArray | null;
   while (budget.attempts < TEX_ATTEMPT_LIMIT && budget.bytes < TEX_DOCUMENT_LIMIT) {
@@ -237,8 +245,9 @@ function convertText(node: Text, budget: TexBudget): void {
         throwOnError: true,
         trust: false,
       });
+      fragment ??= budget.createFragment();
       fragment.append(text.slice(end, match.index));
-      const template = node.ownerDocument.createElement('template');
+      const template = budget.createTemplate();
       template.innerHTML = html;
       fragment.append(template.content);
       end = body.end;
@@ -247,7 +256,7 @@ function convertText(node: Text, budget: TexBudget): void {
       /* A parse failure keeps the exact original text and consumes the budget. */
     }
   }
-  if (end) {
+  if (fragment && end) {
     fragment.append(text.slice(end));
     node.replaceWith(fragment);
   }
@@ -262,13 +271,27 @@ export async function enrichRichBlocks(container: HTMLElement): Promise<void> {
     title?.remove();
   }
   await expandGists(container);
-  const walker = container.ownerDocument.createTreeWalker(container, 4);
+  const owner = container.ownerDocument;
+  const walker = owner.createTreeWalker(container, 4);
   const nodes: Text[] = [];
   while (walker.nextNode()) {
     const node = walker.currentNode as Text;
-    if (!node.parentElement?.closest('code, pre, kbd, samp, math')) nodes.push(node);
+    const text = node.data;
+    if (
+      text.length <= TEX_NODE_LIMIT &&
+      TEX_OPENER.test(text) &&
+      !node.parentElement?.closest('code, pre, kbd, samp, math')
+    )
+      nodes.push(node);
   }
-  const budget: TexBudget = { attempts: 0, bytes: 0 };
+  if (!nodes.length) return;
+  const createElement = owner.createElement.bind(owner);
+  const budget: TexBudget = {
+    attempts: 0,
+    bytes: 0,
+    createFragment: owner.createDocumentFragment.bind(owner),
+    createTemplate: () => createElement('template'),
+  };
   for (const node of nodes) {
     if (budget.attempts >= TEX_ATTEMPT_LIMIT || budget.bytes >= TEX_DOCUMENT_LIMIT) break;
     convertText(node, budget);

@@ -1,0 +1,117 @@
+diff --git a/dist/removals/hidden.js b/dist/removals/hidden.js
+index efd5532..5a652a3 100644
+--- a/dist/removals/hidden.js
++++ b/dist/removals/hidden.js
+@@ -14,45 +14,32 @@ function removeHiddenElements(doc, debug, debugRemovals) {
+     const isBrowser = typeof window !== 'undefined' && defaultView === window;
+     const allElements = doc.querySelectorAll('*');
+     for (const element of allElements) {
+-        // Skip elements that contain math — sites like Wikipedia wrap MathML
+-        // in display:none spans for accessibility (the visible version is an
+-        // image/SVG fallback). We need to preserve these for math extraction.
+-        if (element.querySelector('math, [data-mathml], .katex-mathml') ||
+-            element.tagName.toLowerCase() === 'math') {
+-            continue;
+-        }
++        let reason = '';
+         // Check inline style for hidden patterns
+         const style = element.getAttribute('style');
+         if (style && hiddenStylePattern.test(style)) {
+-            const reason = style.includes('display') ? 'display:none' :
++            reason = style.includes('display') ? 'display:none' :
+                 style.includes('visibility') ? 'visibility:hidden' : 'opacity:0';
+-            elementsToRemove.set(element, reason);
+-            count++;
+-            continue;
+         }
+         // Use getComputedStyle only in real browser environments
+-        if (isBrowser) {
++        else if (isBrowser) {
+             try {
+                 const computedStyle = defaultView.getComputedStyle(element);
+-                let reason = '';
+                 if (computedStyle.display === 'none')
+                     reason = 'display:none';
+                 else if (computedStyle.visibility === 'hidden')
+                     reason = 'visibility:hidden';
+                 else if (computedStyle.opacity === '0')
+                     reason = 'opacity:0';
+-                if (reason) {
+-                    elementsToRemove.set(element, reason);
+-                    count++;
+-                    continue;
+-                }
+             }
+             catch (e) { }
+         }
+         // Detect CSS framework hidden utilities (e.g. Tailwind's "hidden",
+         // "sm:hidden", "not-machine:hidden")
+-        const className = element.getAttribute('class') || '';
+-        if (className) {
++        if (!reason) {
++            const className = element.getAttribute('class') || '';
++            if (!className)
++                continue;
+             const tokens = className.split(/\s+/);
+             if ((0, dom_1.hasResponsiveShowClass)(className))
+                 continue;
+@@ -65,12 +52,22 @@ function removeHiddenElements(doc, debug, debugRemovals) {
+                 const isVariant = !token.includes('[') &&
+                     (token.endsWith(':hidden') || token.endsWith(':invisible'));
+                 if (isExact || isVariant) {
+-                    elementsToRemove.set(element, `class:${token}`);
+-                    count++;
++                    reason = `class:${token}`;
+                     break;
+                 }
+             }
+         }
++        if (!reason)
++            continue;
++        // Skip elements that contain math — sites like Wikipedia wrap MathML
++        // in display:none spans for accessibility (the visible version is an
++        // image/SVG fallback). We need to preserve these for math extraction.
++        if (element.querySelector('math, [data-mathml], .katex-mathml') ||
++            element.tagName.toLowerCase() === 'math') {
++            continue;
++        }
++        elementsToRemove.set(element, reason);
++        count++;
+     }
+     // Batch remove all hidden elements
+     elementsToRemove.forEach((reason, el) => {
+diff --git a/dist/removals/selectors.js b/dist/removals/selectors.js
+index e5adece..a47f129 100644
+--- a/dist/removals/selectors.js
++++ b/dist/removals/selectors.js
+@@ -55,14 +55,8 @@ function removeBySelector(doc, debug, removeExact = true, removePartial = true,
+             if (elementsToRemove.has(el)) {
+                 return;
+             }
+-            // Skip elements inside defuddle extractor output (e.g. comment trees)
+-            if (el.closest('[data-defuddle]')) {
+-                return;
+-            }
+-            // Skip code elements and elements containing code blocks
+-            // where class names indicate language/syntax, not page structure
+             const tag = el.tagName;
+-            if (tag === 'CODE' || tag === 'PRE' || el.querySelector('pre') || el.closest('code, pre')) {
++            if (tag === 'CODE' || tag === 'PRE') {
+                 return;
+             }
+             // Get all relevant attributes and combine into a single string
+@@ -98,6 +92,14 @@ function removeBySelector(doc, debug, removeExact = true, removePartial = true,
+                 ? (idHasDelimiter ? constants_1.PARTIAL_SELECTORS_REGEX.test(id) : constants_1.PARTIAL_SELECTORS_ANCHORED_REGEX.test(id))
+                 : false;
+             if (attrsMatch || idMatch) {
++                // Skip elements inside defuddle extractor output (e.g. comment trees)
++                if (el.closest('[data-defuddle]')) {
++                    return;
++                }
++                // Skip code blocks where class names indicate language/syntax, not page structure
++                if (el.querySelector('pre') || el.closest('code, pre')) {
++                    return;
++                }
+                 // Substring match when it came from attrs or a delimited id;
+                 // otherwise the id matched a whole selector token (anchored).
+                 const useSubstring = attrsMatch || idHasDelimiter;

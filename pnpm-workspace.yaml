@@ -18,7 +18,7 @@ catalog:
   vite: 8.3.3
   "@vitejs/plugin-react": 6.1.1
   "@tanstack/react-query": 5.103.2
-  react-router: 8.4.0
+  react-router: 8.5.1
   "@types/react": 19.3.0
   "@types/react-dom": 19.3.0
   "@testing-library/react": 16.3.3
@@ -56,3 +56,10 @@ catalog:
   shiki: 4.5.0
   mermaid: 12.2.0
   temml: 0.14.0
+
+patchedDependencies:
+  # The static Reader skips redundant removal checks and reuses compiled DOM selectors.
+  defuddle@0.19.6: patches/defuddle@0.19.6.patch
+  linkedom@0.18.14: patches/linkedom@0.18.14.patch
+  # node-gyp streams downloaded Node headers into tar 8.
+  node-gyp@13.0.1: patches/node-gyp@13.0.1.patch
