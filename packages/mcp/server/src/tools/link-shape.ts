@@ -1,5 +1,11 @@
 import type { Highlight, LinkDetail, LinkSummaryWithTags, UrlCleaner } from '@silo/core';
-import { CAPTURE_SOURCES, HIGHLIGHT_COLORS, sourceDataSchema, TITLE_SOURCES } from '@silo/core';
+import {
+  CAPTURE_SOURCES,
+  HIGHLIGHT_COLORS,
+  loadUrlCleaner,
+  sourceDataSchema,
+  TITLE_SOURCES,
+} from '@silo/core';
 import { z } from 'zod';
 import { readingSourceShape } from './reader-shape.js';
 
@@ -170,6 +176,13 @@ export const snippetLinkShape = {
 };
 
 export type SnippetLinkContent = z.infer<z.ZodObject<typeof snippetLinkShape>>;
+
+export async function loadDiscoveryUrlCleaner(
+  links: readonly Pick<LinkSummaryWithTags, 'url'>[],
+): Promise<UrlCleaner> {
+  // The rules can only strip query parameters. Read them fresh for pages that might have any.
+  return links.some(({ url }) => url.includes('?')) ? loadUrlCleaner() : (url) => url;
+}
 
 /**
  * Re-validate the DB's loosely-typed `source_data` jsonb into the strict

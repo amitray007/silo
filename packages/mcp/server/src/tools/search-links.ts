@@ -1,9 +1,14 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { PageParams, SearchFilter, SearchResultRow, UrlCleaner } from '@silo/core';
-import { countLinks, InvalidCursorError, loadUrlCleaner, search } from '@silo/core';
+import { countLinks, InvalidCursorError, search } from '@silo/core';
 import { z } from 'zod';
-import { snippetLinkShape, toRankedResultLine, toSnippetLinkContent } from './link-shape.js';
+import {
+  loadDiscoveryUrlCleaner,
+  snippetLinkShape,
+  toRankedResultLine,
+  toSnippetLinkContent,
+} from './link-shape.js';
 import {
   countFieldsShape,
   isoDateTime,
@@ -234,7 +239,6 @@ export function registerSearchLinks(server: McpServer): void {
       limit,
       cursor,
     }): Promise<CallToolResult> => {
-      const cleaner = await loadUrlCleaner();
       const filter = buildSearchFilter({ source, tags, since, until, sort });
 
       if (countOnly) {
@@ -266,6 +270,7 @@ export function registerSearchLinks(server: McpServer): void {
         throw error;
       }
 
+      const cleaner = await loadDiscoveryUrlCleaner(page.results);
       const results = page.results.map((row) => toResultContent(row, cleaner));
       const structuredContent: SearchLinksStructuredContent =
         page.nextCursor === undefined
