@@ -3,7 +3,7 @@
 // Modes: migrate | seed | verify | bench. Writes a JSON result to --result.
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { realpathSync, writeFileSync } from 'node:fs';
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -17,6 +17,7 @@ import {
   tagCatalog,
   tally,
 } from './fixtures.mjs';
+import publicPages from './public-pages.json' with { type: 'json' };
 import { adminUrl, assertDisposableUrl } from './safety.mjs';
 import { buildWorkloads } from './workloads.mjs';
 
@@ -31,6 +32,7 @@ const { positionals, values: opts } = parseArgs({
     rows: { type: 'string', default: '16000' },
     reps: { type: 'string', default: '3' },
     only: { type: 'string' },
+    'public-pages': { type: 'string' },
     create: { type: 'boolean', default: false },
   },
 });
@@ -322,7 +324,7 @@ async function runMcp(services, workload) {
 async function runReader(services, workload) {
   const { extractPage } = await services.readerModule();
   if (!extractPage) throw new Error('reader-worker has no extractPage export');
-  const { html, url } = services.page(workload.size);
+  const { html, url } = workload.page ?? services.page(workload.size);
   const results = await Promise.all(
     Array.from({ length: workload.burst ?? 1 }, () => extractPage(html, url)),
   );
@@ -376,6 +378,22 @@ async function measure(services, workload, reps) {
   };
 }
 
+function publicReaderWorkloads(directory) {
+  return publicPages.map(({ id, url, sha256 }) => {
+    const path = join(directory, `${id}.html`);
+    const bytes = readFileSync(path);
+    if (createHash('sha256').update(bytes).digest('hex') !== sha256)
+      throw new Error(`Public Reader input differs from its recorded digest: ${path}`);
+    return {
+      id: `public.${id}`,
+      kind: 'reader',
+      group: 'reader',
+      weight: 1,
+      page: { html: bytes.toString('utf8'), url },
+    };
+  });
+}
+
 async function bench() {
   const pool = await openPool();
   const manifest = await readManifest(pool);
@@ -384,9 +402,10 @@ async function bench() {
     throw new Error('links row count differs from the manifest');
   const only = opts.only ? new RegExp(opts.only) : undefined;
   const { encodeSearchCursor } = await load('packages/core/src/links/pagination.ts');
-  const workloads = buildWorkloads(manifest.expected, encodeSearchCursor).filter(
-    (w) => !only || only.test(w.id),
-  );
+  const cases = opts['public-pages']
+    ? publicReaderWorkloads(opts['public-pages'])
+    : buildWorkloads(manifest.expected, encodeSearchCursor);
+  const workloads = cases.filter((w) => !only || only.test(w.id));
   const services = createServices();
   const results = [];
   try {

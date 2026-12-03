@@ -15,6 +15,7 @@ import { availableParallelism, cpus, tmpdir, totalmem } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
+import publicPages from './public-pages.json' with { type: 'json' };
 import { assertDisposableUrl } from './safety.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -39,6 +40,8 @@ Run (the same harness file drives every side; label=path, first is the baseline)
     --checkout main=<path> --checkout previous=<path> --checkout optimized=<path> \\
     [--rounds 5] [--reps 3] [--only <regex>] [--out <file.json>]
 
+Pass --public-pages <directory> to measure only the pinned offline HTML in public-pages.json.
+
 What it does
   1. Verifies the database (name, loopback, seeded fingerprint, applied migrations) before and after.
   2. One warm-up pass per side, then --rounds (>= ${MIN_ROUNDS}) passes with the side order rotated each round.
@@ -62,6 +65,7 @@ const { positionals, values: opts } = parseArgs({
     rounds: { type: 'string', default: String(MIN_ROUNDS) },
     reps: { type: 'string', default: '3' },
     only: { type: 'string' },
+    'public-pages': { type: 'string' },
     out: { type: 'string' },
     create: { type: 'boolean', default: false },
     help: { type: 'boolean', default: false },
@@ -383,6 +387,7 @@ function runCommand() {
   const reps = Number(opts.reps);
   if (!Number.isSafeInteger(reps) || reps < 1) fail('--reps must be a positive integer');
   const flags = ['--reps', opts.reps, ...(opts.only ? ['--only', opts.only] : [])];
+  if (opts['public-pages']) flags.push('--public-pages', realpathSync(opts['public-pages']));
   const context = { url, dir: temporaryDirectory() };
   const before = verifyDatabase(checkouts, context);
   console.log(
@@ -405,10 +410,16 @@ function runCommand() {
       memoryBytes: totalmem(),
     },
     harnessDigest: digest(
-      ['bench.mjs', 'child.mjs', 'fixtures.mjs', 'workloads.mjs', 'safety.mjs'].map((file) =>
-        readFileSync(join(HERE, file), 'utf8'),
-      ),
+      [
+        'bench.mjs',
+        'child.mjs',
+        'fixtures.mjs',
+        'workloads.mjs',
+        'safety.mjs',
+        'public-pages.json',
+      ].map((file) => readFileSync(join(HERE, file), 'utf8')),
     ),
+    ...(opts['public-pages'] ? { publicPages } : {}),
     fixture: before.state.manifest,
     migrationsApplied: before.state.migrationsApplied,
     checkouts: checkouts.map(describe),

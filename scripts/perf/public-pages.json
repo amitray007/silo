@@ -1,0 +1,32 @@
+[
+  {
+    "id": "rfc8259",
+    "url": "https://www.rfc-editor.org/rfc/rfc8259.html",
+    "sha256": "5302d6ccb6cf221817bdd1f8cd7221661d4519372e0ac0b4cf641e11e8037de7"
+  },
+  {
+    "id": "pep8",
+    "url": "https://peps.python.org/pep-0008/",
+    "sha256": "9f4e669bee0fab4b1b0e60321b9ca8822b2f1e61a6ebe0243760294eaba0248e"
+  },
+  {
+    "id": "rfc9112",
+    "url": "https://www.rfc-editor.org/rfc/rfc9112.html",
+    "sha256": "587ec383523df5a9713f2f4192199876af1d6d4a260ce996e0a1f9e4f19dde42"
+  },
+  {
+    "id": "go-context",
+    "url": "https://go.dev/blog/context",
+    "sha256": "27b2bfc52f18640e82d69ace1457530eec29ea3855cddedae62b5cc4715b66b4"
+  },
+  {
+    "id": "sqlite-queryplanner",
+    "url": "https://www.sqlite.org/queryplanner.html",
+    "sha256": "f5e810a7c03401a3f9b2eda309ff55c22389c2a6d5eae33afbb969eb024437d6"
+  },
+  {
+    "id": "cool-uris",
+    "url": "https://www.w3.org/Provider/Style/URI",
+    "sha256": "64984ac640052ef9565838f692254fd71f70c5bdf23fe376b88d14b4625bdb88"
+  }
+]

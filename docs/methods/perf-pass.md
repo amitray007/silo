@@ -45,6 +45,43 @@ The burst workload starts four medium articles at once.
   --only '^reader[.]' --rounds 6 --reps 7 --out /tmp/silo-reader.json
 ```
 
+To time real articles, download the six public HTML files once. The driver checks
+their SHA-256 digests before timing and uses each article's original URL for
+relative links. This run gives each document equal weight.
+
+```sh
+mkdir -p /tmp/silo-public-pages
+jq -r '.[] | [.id, .url] | @tsv' scripts/perf/public-pages.json |
+  while read -r id url; do
+    curl --fail --location --silent --show-error "$url" -o "/tmp/silo-public-pages/$id.html" || exit 1
+  done
+~/bin/heavy node scripts/perf/bench.mjs run \
+  --checkout "before=$PREVIOUS" --checkout "after=$FINAL" --database-url "$PERF_DB" \
+  --public-pages /tmp/silo-public-pages --rounds 6 --reps 5 --out /tmp/silo-public-reader.json
+```
+
+For Librarian and MCP, use the same harness checkout and rotate which revision
+runs first each round. `PG_ADMIN` must identify the loopback `/postgres` database.
+Librarian creates and drops a separate fixture database for each process. Each
+sample sends two follow-ups through the API with an offline Anthropic response.
+The driver checks the stored conversation, the request body and the reusable
+prompt prefix. Compare request hashes between revisions. The timings measure
+Silo's work through a completed stream. Provider latency, billed tokens and
+provider cache hits require a live provider.
+
+```sh
+for side in "$PREVIOUS" "$FINAL"; do
+  TEST_DATABASE_URL="$PG_ADMIN" ~/bin/heavy node scripts/perf/librarian.mjs "$side" 5
+  SILO_MCP_BENCH_DATABASE_URL="$PERF_DB" ~/bin/heavy \
+    "$side/packages/app/node_modules/.bin/tsx" scripts/perf/mcp-discovery.mjs "$side" 40
+done
+```
+
+The MCP driver sends real JSON-RPC calls over loopback. It reports p50 and p95
+latency, SQL statement counts, URL-cleaning settings reads and response hashes.
+The `clean_url` control must read the settings on each request. Run six paired
+rounds and compare the hashes across rounds before using the timings.
+
 For the browser control, build `@silo/web` in each checkout and install the
 baseline checkout's pinned Chromium with
 `pnpm --filter @silo/worker exec playwright-core install chromium`. Then run:
