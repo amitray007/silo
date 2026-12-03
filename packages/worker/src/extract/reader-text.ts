@@ -1,5 +1,5 @@
 /** Collapse prose whitespace while retaining code line breaks. */
-export function readerText(container: Element): string {
+export function readerText(container: Node): string {
   const parts: string[] = [];
   let prose = '';
   function flush(): void {

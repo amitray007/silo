@@ -79,7 +79,7 @@ export async function extractPageContent(
 }
 
 const PLAIN_TAGS = new Set(
-  'a abbr article b blockquote br caption cite code col colgroup dd del div dl dt em figcaption figure h1 h2 h3 h4 h5 h6 hr i img ins kbd li mark ol p pre q s samp section small span strong sub sup table tbody td tfoot th thead time tr u ul'.split(
+  'a abbr address article b blockquote br caption cite code col colgroup dd del details div dl dt em figcaption figure h1 h2 h3 h4 h5 h6 hr i img ins kbd li main mark ol p pre q s samp section small span strong sub summary sup table tbody td tfoot th thead time tr u ul'.split(
     ' ',
   ),
 );
@@ -98,24 +98,49 @@ function isPlainArticleNode(node: DefaultTreeAdapterTypes.ChildNode, depth: numb
   return (
     depth < 64 &&
     defaultTreeAdapter.isElementNode(node) &&
-    node.namespaceURI === html.NS.HTML &&
     PLAIN_TAGS.has(node.tagName) &&
-    node.attrs.every(
-      ({ name, namespace, value }) =>
-        !namespace &&
-        (PLAIN_ATTRIBUTES.has(name) ||
-          (node.tagName === 'code' && name === 'data-lang' && value !== 'silo-gist')),
-    ) &&
     node.childNodes.every((child) => isPlainArticleNode(child, depth + 1))
   );
 }
 
-function plainArticleHtml(markup: string): string | undefined {
+function hasPlainArticleAttributes(
+  tag: string,
+  attrs: DefaultTreeAdapterTypes.Element['attrs'],
+): boolean {
+  return attrs.every(
+    ({ name, namespace, value }) =>
+      !namespace &&
+      (PLAIN_ATTRIBUTES.has(name) ||
+        (tag === 'ol' && name === 'type') ||
+        (tag === 'code' && name === 'data-lang' && value !== 'silo-gist')),
+  );
+}
+
+function plainArticleHtml(markup: string, quirks: boolean): string | undefined {
+  let plain = true;
+  const treeAdapter: typeof defaultTreeAdapter = {
+    ...defaultTreeAdapter,
+    createElement(tag, namespace, attrs) {
+      // Check elements as they are created, even if parser repair later removes them.
+      const fragmentRoot = tag === 'html' || tag === 'documentmock';
+      plain &&=
+        namespace === html.NS.HTML &&
+        (fragmentRoot || PLAIN_TAGS.has(tag)) &&
+        !(quirks && tag === 'table') &&
+        hasPlainArticleAttributes(tag, attrs);
+      return defaultTreeAdapter.createElement(tag, namespace, attrs);
+    },
+    adoptAttributes(element, attrs) {
+      plain &&= hasPlainArticleAttributes(element.tagName, attrs);
+      defaultTreeAdapter.adoptAttributes(element, attrs);
+    },
+  };
   const context = defaultTreeAdapter.createElement('div', html.NS.HTML, []);
-  const options = { scriptingEnabled: false };
+  const options = { scriptingEnabled: false, treeAdapter };
   const fragment = parseFragment(context, markup, options);
-  if (!fragment.childNodes.every((node) => isPlainArticleNode(node, 0))) return undefined;
-  return serialize(fragment, options) === markup ? markup : undefined;
+  if (!plain || !fragment.childNodes.every((node) => isPlainArticleNode(node, 0))) return undefined;
+  // jsdom uses parse5 for inert HTML innerHTML parsing and serialization too.
+  return serialize(fragment, options);
 }
 
 async function enrichArticleHtml(
@@ -156,14 +181,17 @@ async function extractDocument(dom: JSDOM, url: string): Promise<PageContent> {
       throw new Error('Reader network access is disabled');
     },
   });
-  const plainHtml = codeEditors.size === 0 ? plainArticleHtml(article.content) : undefined;
+  const plainHtml =
+    codeEditors.size === 0
+      ? plainArticleHtml(article.content, source.compatMode === 'BackCompat')
+      : undefined;
   const richHtml = plainHtml ?? (await enrichArticleHtml(source, article.content, codeEditors));
   const reader = sanitizeReaderContent(richHtml, url, dom);
   const result: PageContent = {};
   // Search text follows Defuddle's content, before the stored-HTML byte cap.
-  const textContainer = document.createElement('div');
-  textContainer.innerHTML = richHtml;
-  const text = readerText(textContainer);
+  // linkedom's innerHTML uses the same HTML parser, then reparents the entire tree.
+  // Its document parser treats the literal '...' as an empty-document shorthand.
+  const text = richHtml === '...' ? richHtml : readerText(parseHTML(richHtml).document);
   if (text) result.text = text;
   if (reader) result.reader = reader;
   const defuddleText = result.text;
