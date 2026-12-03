@@ -56,3 +56,8 @@ catalog:
   shiki: 4.5.0
   mermaid: 12.2.0
   temml: 0.14.0
+
+# The static Reader skips redundant removal checks and reuses compiled DOM selectors.
+patchedDependencies:
+  defuddle@0.19.6: patches/defuddle@0.19.6.patch
+  linkedom@0.18.14: patches/linkedom@0.18.14.patch

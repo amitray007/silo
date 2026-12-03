@@ -1,0 +1,134 @@
+diff --git a/esm/shared/matches.js b/esm/shared/matches.js
+--- a/esm/shared/matches.js
++++ b/esm/shared/matches.js
+@@ -97,22 +97,45 @@
+   findOne
+ };
+
+-export const prepareMatch = (element, selectors) => CSSselect.compile(
+-  selectors,
+-  {
+-    context: selectors.includes(':scope') ? element : void 0,
+-    xmlMode: !ignoreCase(element),
+-    adapter
++// Accept only lists of compounds; css-select still validates the selector.
++const space = String.raw`[ \t\n\f\r]`;
++const value = String.raw`(?:"[^"\\]*"|'[^'\\]*'|[\w-]+)`;
++const attribute = String.raw`\[${space}*[\w-]+(?:${space}*[~|^$*]?=${space}*${value}(?:${space}+[isIS])?)?${space}*\]`;
++const compound = String.raw`(?:[\w.#*-]|${attribute})+`;
++const simpleSelector = new RegExp(`^${space}*${compound}(?:${space}*,${space}*${compound})*${space}*$`);
++
++const MAX_SELECTOR_LENGTH = 256;
++const MAX_CACHE_ENTRIES = 128;
++const prepareCaches = [new Map(), new Map()];
++const matchesCaches = [new Map(), new Map()];
++
++const compileMatch = (element, selectors, strict = false) => {
++  const context = selectors.includes(':scope') ? element : void 0;
++  const xmlMode = !ignoreCase(element);
++  const cache = !context && typeof selectors === 'string' && selectors.length <= MAX_SELECTOR_LENGTH ?
++    (strict ? matchesCaches : prepareCaches)[Number(xmlMode)] : null;
++  const cached = cache?.get(selectors);
++  if (cached)
++    return cached;
++
++  const options = {context, xmlMode, adapter};
++  if (strict) {
++    options.strict = true;
++    if (typeof selectors === 'function')
++      return selectors;
+   }
+-);
+
+-export const matches = (element, selectors) => CSSselect.is(
+-  element,
+-  selectors,
+-  {
+-    strict: true,
+-    context: selectors.includes(':scope') ? element : void 0,
+-    xmlMode: !ignoreCase(element),
+-    adapter
+-  }
+-);
++  if (!cache || !simpleSelector.test(selectors))
++    return CSSselect.compile(selectors, options);
++
++  options.cacheResults = false;
++  const predicate = CSSselect.compile(selectors, options);
++  if (cache.size === MAX_CACHE_ENTRIES)
++    cache.delete(cache.keys().next().value);
++  cache.set(selectors, predicate);
++  return predicate;
++};
++
++export const prepareMatch = (element, selectors) => compileMatch(element, selectors);
++
++export const matches = (element, selectors) => compileMatch(element, selectors, true)(element);
+diff --git a/cjs/shared/matches.js b/cjs/shared/matches.js
+--- a/cjs/shared/matches.js
++++ b/cjs/shared/matches.js
+@@ -98,24 +98,47 @@
+   findOne
+ };
+
+-const prepareMatch = (element, selectors) => CSSselect.compile(
+-  selectors,
+-  {
+-    context: selectors.includes(':scope') ? element : void 0,
+-    xmlMode: !ignoreCase(element),
+-    adapter
++// Accept only lists of compounds; css-select still validates the selector.
++const space = String.raw`[ \t\n\f\r]`;
++const value = String.raw`(?:"[^"\\]*"|'[^'\\]*'|[\w-]+)`;
++const attribute = String.raw`\[${space}*[\w-]+(?:${space}*[~|^$*]?=${space}*${value}(?:${space}+[isIS])?)?${space}*\]`;
++const compound = String.raw`(?:[\w.#*-]|${attribute})+`;
++const simpleSelector = new RegExp(`^${space}*${compound}(?:${space}*,${space}*${compound})*${space}*$`);
++
++const MAX_SELECTOR_LENGTH = 256;
++const MAX_CACHE_ENTRIES = 128;
++const prepareCaches = [new Map(), new Map()];
++const matchesCaches = [new Map(), new Map()];
++
++const compileMatch = (element, selectors, strict = false) => {
++  const context = selectors.includes(':scope') ? element : void 0;
++  const xmlMode = !ignoreCase(element);
++  const cache = !context && typeof selectors === 'string' && selectors.length <= MAX_SELECTOR_LENGTH ?
++    (strict ? matchesCaches : prepareCaches)[Number(xmlMode)] : null;
++  const cached = cache?.get(selectors);
++  if (cached)
++    return cached;
++
++  const options = {context, xmlMode, adapter};
++  if (strict) {
++    options.strict = true;
++    if (typeof selectors === 'function')
++      return selectors;
+   }
+-);
++
++  if (!cache || !simpleSelector.test(selectors))
++    return CSSselect.compile(selectors, options);
++
++  options.cacheResults = false;
++  const predicate = CSSselect.compile(selectors, options);
++  if (cache.size === MAX_CACHE_ENTRIES)
++    cache.delete(cache.keys().next().value);
++  cache.set(selectors, predicate);
++  return predicate;
++};
++
++const prepareMatch = (element, selectors) => compileMatch(element, selectors);
+ exports.prepareMatch = prepareMatch;
+
+-const matches = (element, selectors) => CSSselect.is(
+-  element,
+-  selectors,
+-  {
+-    strict: true,
+-    context: selectors.includes(':scope') ? element : void 0,
+-    xmlMode: !ignoreCase(element),
+-    adapter
+-  }
+-);
++const matches = (element, selectors) => compileMatch(element, selectors, true)(element);
+ exports.matches = matches;
