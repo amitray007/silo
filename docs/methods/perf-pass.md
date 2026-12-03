@@ -1,7 +1,79 @@
-# Perf pass (2026-11-02)
+# Silo performance measurements
 
-Measured benchmark pass across DB, capture, API/MCP and web, then fixes in small
-units. Raw bench scripts and results live outside the repo (session scratchpad).
+## Repeating the cloud benchmark
+
+Use one disposable Linux VM for all revisions. Install the locked dependencies
+with Node 24 and pnpm in each checkout. Run PostgreSQL with pgvector on loopback.
+Use a fresh database named `silo_perf_*`. The seed checks the database name and
+refuses a library that contains links, tags, or feeds.
+
+Run the harness from the checkout that contains the latest migrations. Set
+`MAIN`, `INHERITED` and `FINAL` to the three checkout directories and `PERF_DB`
+to the disposable database URL. On the cloud VM:
+
+```sh
+cd "$FINAL"
+~/bin/heavy node scripts/perf/bench.mjs seed \
+  --checkout "$FINAL" --database-url "$PERF_DB" --rows 16000 --create
+~/bin/heavy node scripts/perf/bench.mjs run \
+  --checkout "main=$MAIN" --checkout "inherited=$INHERITED" --checkout "final=$FINAL" \
+  --database-url "$PERF_DB" --rounds 6 --reps 2 --out /tmp/silo-perf.json
+```
+
+The fixture has a fixed seed, variable-length article bodies, trash, and tags
+that also match text queries. Each checkout gets one warm-up pass. Six rounds
+rotate the three checkouts so each runs first, second and third twice. Each pass
+starts a fresh process, warms every workload, then times two repetitions.
+The driver checks fixture counts, result bodies and the library fingerprint.
+It ignores key order only in the `bySource` count map. Lists, cursors, search
+ranks, snippets and Reader results must match across revisions.
+
+The API cases use in-process HTTP requests. MCP uses loopback HTTP. Reader uses
+local HTML. Compare medians and ranges across the six rounds. The serving and
+Reader totals use the fixed weights in `scripts/perf/workloads.mjs`. These
+weights describe the synthetic workload. Production traffic can have a different mix.
+Raw timings, weights, output hashes, runtime and commit IDs are in the JSON file.
+
+For the browser control, build `@silo/web` in each checkout and install the
+baseline checkout's pinned Chromium with
+`pnpm --filter @silo/worker exec playwright-core install chromium`. Then run:
+
+```sh
+~/bin/heavy packages/app/node_modules/.bin/tsx scripts/perf/web.mjs \
+  --checkout "main=$MAIN" --checkout "inherited=$INHERITED" --checkout "final=$FINAL" \
+  --rounds 6 --out /tmp/silo-web.json
+```
+
+Chromium opens a fresh context for each bundle. A loopback server supplies
+50 fixed links and one saved article. The checks measure compressed JavaScript
+bytes, time from navigation to the first visible row, and time from clicking
+that row to seeing its saved paragraph. The network profile adds 40 ms of
+latency and caps downloads at 10 Mbit/s. CPU throttling is 2x. Browser results
+are reported separately from server timings.
+
+## December 2026 comparison
+
+The three revisions are main at `518aaf0b`, the inherited PR merged with
+that main at `175f7c03`, and the new application changes at `b515667b`.
+The final harness is `a2851a49`. The VM had four AMD EPYC vCPUs and about
+8 GB of RAM. It ran Node 24.22.1 and PostgreSQL 18 with pgvector.
+
+On the 16,000-link fixture, a 100-result search for `marblethorn` read
+1,458,634 bytes from PostgreSQL on the inherited PR and 931,334 bytes after
+removing the unused article body from the result projection. PostgreSQL
+still computes the excerpt. For `ambervale`, the candidate probe's plain
+index scan touched 49,657 shared blocks. Its bitmap plan touched 1,291.
+Both planner settings last only for that probe's transaction.
+
+A newest-first query for `thistlewick` used to sort 4,796 matches to return
+101 rows. The first page can now stop at the date index. For later pages the
+query applies the offset to IDs before reading article data. Filtering and
+aggregating facets in one statement also keeps the source and tag counts on
+the same database snapshot. [Timing results and raw samples for PR #145](https://github.com/amitray007/silo/pull/145).
+
+## November 2026 measurements
+
+The original pass covered the database, capture, API, MCP and web. Its raw scripts and results were kept in session scratch space.
 
 ## Binding constraints for every unit
 
