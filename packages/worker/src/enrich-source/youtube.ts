@@ -23,6 +23,7 @@ import { fetchJsonObject } from './fetch-json.js';
 /** The subset of the oEmbed JSON response this enricher actually reads. */
 interface YouTubeOEmbedResponse {
   author_name?: unknown;
+  title?: unknown;
 }
 
 function oembedUrl(videoId: string): string {
@@ -49,10 +50,12 @@ export async function enrichYouTube(
   if (parsed === undefined) return undefined;
 
   const data = parsed as YouTubeOEmbedResponse;
+  const title = typeof data.title === 'string' ? data.title.trim().slice(0, 1000) : '';
   const candidate = {
     kind: 'youtube' as const,
     videoId,
     channel: data.author_name,
+    ...(title ? { title } : {}),
     thumbnailUrl: youtubeThumbnailUrl(videoId),
   };
   const shaped = sourceDataSchema.safeParse(candidate);

@@ -224,6 +224,8 @@ const youtubeSourceData = z
       .regex(/^[A-Za-z0-9_-]{11}$/)
       .optional(),
     channel: z.string().min(1).max(256),
+    /** oEmbed's video title: YouTube can serve the server a page without one. */
+    title: z.string().min(1).max(1000).optional(),
     duration: z.number().int().nonnegative().max(100_000_000).optional(),
     views: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
     publishedAt: z.string().max(64).optional(),
