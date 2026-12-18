@@ -512,6 +512,42 @@ describeIfPg('enrichLink (integration)', () => {
     expect((await core.getById(link.id))?.extractedText).toBe(description);
   });
 
+  it('replaces a "- YouTube" shell title with the oEmbed title, or writes no title', async () => {
+    const shellPage: SafeFetchResult = {
+      ok: true,
+      html: '<html><title> - YouTube</title></html>',
+      contentType: 'text/html',
+      finalUrl: 'https://www.youtube.com/watch?v=jNQXAC9IVRw',
+      status: 200,
+    };
+    const oembed = {
+      kind: 'youtube' as const,
+      videoId: 'jNQXAC9IVRw',
+      channel: 'jawed',
+      title: 'Me at the zoo',
+      thumbnailUrl: 'https://img.youtube.com/vi/jNQXAC9IVRw/hqdefault.jpg',
+    };
+    const withTitle = await core.createLink({ url: shellPage.finalUrl, sourceKind: 'youtube' });
+    await enrichMod.enrichLink(withTitle.id, {
+      ...stubDeps(shellPage, { status: 'partial', title: ' - YouTube' }),
+      enrichSource: () => Promise.resolve(oembed),
+    });
+    expect(await core.getById(withTitle.id)).toMatchObject({
+      title: 'Me at the zoo',
+      sourceData: oembed,
+    });
+
+    const noTitle = await core.createLink({
+      url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      sourceKind: 'youtube',
+    });
+    await enrichMod.enrichLink(
+      noTitle.id,
+      stubDeps(shellPage, { status: 'partial', title: '- YouTube' }),
+    );
+    expect((await core.getById(noTitle.id))?.title).not.toBe('- YouTube');
+  });
+
   it('propagates Reader timeouts for pg-boss retry without recording a successful capture', async () => {
     const id = await newLink('https://example.com/reader-timeout');
     const deps = stubDeps({

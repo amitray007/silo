@@ -29,8 +29,23 @@ describe('enrichYouTube', () => {
       kind: 'youtube',
       videoId: 'dQw4w9WgXcQ',
       channel: 'Rick Astley',
+      title: 'Never Gonna Give You Up',
       thumbnailUrl: 'https://img.youtube.com/vi/dQw4w9WgXcQ/hqdefault.jpg',
     });
+  });
+
+  it('keeps the channel when the oEmbed title is missing or not a string', async () => {
+    for (const title of [undefined, 42, '   ']) {
+      const result = await enrichYouTube('dQw4w9WgXcQ', () =>
+        Promise.resolve(okResult({ author_name: 'Rick Astley', title })),
+      );
+      expect(result).toEqual({
+        kind: 'youtube',
+        videoId: 'dQw4w9WgXcQ',
+        channel: 'Rick Astley',
+        thumbnailUrl: 'https://img.youtube.com/vi/dQw4w9WgXcQ/hqdefault.jpg',
+      });
+    }
   });
 
   it('degrades to undefined on a safeFetch failure (private/deleted/age-restricted video)', async () => {

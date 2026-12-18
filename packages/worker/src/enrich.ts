@@ -206,6 +206,26 @@ function withTwitterThumbnailOverride(
   return { ...extracted, imageUrl: sourceData.thumbnailUrl };
 }
 
+/** The title YouTube's watch page has when it omits the video (a bot-check or consent shell). */
+const YOUTUBE_SHELL_TITLE = /^[\s-]*YouTube\s*$/i;
+
+/**
+ * A YouTube page served without its video has a title that is only "- YouTube".
+ * Use the oEmbed title instead, or write no title, so the placeholder is never stored.
+ */
+function withYouTubeSourceTitle(
+  sourceKind: string,
+  extracted: ExtractResult,
+  sourceData: SourceData | undefined,
+): ExtractResult {
+  if (sourceKind !== 'youtube') return extracted;
+  if (extracted.title !== undefined && !YOUTUBE_SHELL_TITLE.test(extracted.title)) return extracted;
+  const result = { ...extracted };
+  delete result.title;
+  if (sourceData?.kind === 'youtube' && sourceData.title) result.title = sourceData.title;
+  return result;
+}
+
 /**
  * An X post's own text for the link's extracted text, so search and MCP find
  * it. x.com serves a JavaScript shell, so the page itself yields no post text.
@@ -468,13 +488,17 @@ async function enrichFullLink(
       return;
     }
 
-    const extracted = withTwitterThumbnailOverride(
-      await deps.extract({
-        url: fetchResult.finalUrl,
-        html: fetchResult.html,
-        contentType: fetchResult.contentType,
-      }),
-      sourceData,
+    const extracted = withYouTubeSourceTitle(
+      link.sourceKind,
+      withTwitterThumbnailOverride(
+        await deps.extract({
+          url: fetchResult.finalUrl,
+          html: fetchResult.html,
+          contentType: fetchResult.contentType,
+        }),
+        sourceData,
+      ),
+      enrichedSource,
     );
     Object.assign(extracted, postText);
 
@@ -601,7 +625,9 @@ function narrowResultFields(
   source: SourceData | undefined,
 ) {
   const metadata =
-    link.sourceKind === 'twitter' ? twitterMetadata(plan.metadata ? source : undefined) : extracted;
+    link.sourceKind === 'twitter'
+      ? twitterMetadata(plan.metadata ? source : undefined)
+      : withYouTubeSourceTitle(link.sourceKind, extracted, source);
   return {
     ...narrowMetadata(plan, metadata),
     ...(plan.reader && link.sourceKind === 'twitter' && extracted.text !== undefined
