@@ -4,6 +4,10 @@ import { BrowserRouter, useLocation, useNavigate } from 'react-router';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { useOverlayHistory } from './overlayHistory';
 
+/** Stands in for the router: added after the module loads, before any overlay mounts. */
+const routerSaw: unknown[] = [];
+window.addEventListener('popstate', () => routerSaw.push(window.history.state?.siloDock));
+
 function Overlay({ name, onClose }: { name: string; onClose: () => void }) {
   useOverlayHistory(true, onClose);
   return <div role="dialog" aria-label={name} />;
@@ -108,6 +112,18 @@ it('consumes a button close, so the next Back leaves the page', async () => {
   expect(token()).toBeUndefined();
   await back();
   expect(page()).toBe('/start');
+});
+
+it('hides an abandoned entry from the router', async () => {
+  click('Menu');
+  click('Close menu');
+  await settle();
+  routerSaw.length = 0;
+  act(() => window.history.forward());
+  await settle();
+  // Only the page it lands on, not the entry it skipped.
+  expect(routerSaw).toEqual([undefined]);
+  expect(page()).toBe('/page');
 });
 
 it('reuses the entry when a menu hands over to a dialog', async () => {

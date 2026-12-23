@@ -11,7 +11,6 @@ let waiting: (() => void)[] = [];
 let traveling = false;
 let skipTimer: ReturnType<typeof setTimeout> | undefined;
 let scheduled = false;
-let listening = false;
 let lastIndex: number | undefined;
 let tail: { token: string; length: number } | undefined;
 
@@ -156,11 +155,9 @@ function onPopState(event: PopStateEvent) {
   schedule();
 }
 
-function listen() {
-  if (listening) return;
-  listening = true;
-  window.addEventListener('popstate', onPopState, { capture: true });
-}
+// Added while this module loads, before the router mounts and adds its own: Chromium runs window
+// `popstate` listeners in the order they were added, whatever `capture` says.
+window.addEventListener('popstate', onPopState);
 
 /** Navigation waits for the overlays' Back, so it cannot land on the next page. */
 export function afterOverlayHistory(navigate: () => void) {
@@ -179,7 +176,6 @@ export function useOverlayHistory(open: boolean, onClose: () => void) {
   const [popped, setPopped] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `popped` re-arms a refused close.
   useEffect(() => {
-    listen();
     if (!open) return;
     const entry: Entry = {
       token: '',
