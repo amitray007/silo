@@ -3,6 +3,7 @@ import type { LinkJson } from '../api/types';
 import { layoutMedia } from '../lib/breakpoints';
 import { deriveDomain, deriveTitleFromUrl } from '../lib/url';
 import { useEscapeLayer } from '../lib/useEscapeLayer';
+import { useSheetDrag } from '../lib/useSheetDrag';
 import { Chip } from './Chip';
 import { useMenuClosing } from './MenuPresence';
 import { PhoneSheet } from './PhoneSheet';
@@ -69,11 +70,14 @@ export function MenuSurface({
   onMouseEnter,
   onMouseLeave,
   sheet = true,
+  dragToClose = false,
   role = 'menu',
   label = 'Link actions',
 }: {
   children: ReactNode;
   sheet?: boolean;
+  /** A surface that stays in place on phones can still be dragged down to close. */
+  dragToClose?: boolean;
   role?: 'menu' | 'dialog';
   label?: string;
   className?: string;
@@ -91,6 +95,10 @@ export function MenuSurface({
   // popovers, dialogs and menus alike). A phone sheet brings its own layer and focus handling.
   const phone = sheet && matchMedia(layoutMedia.phone).matches;
   useEscapeLayer(!closing && !phone, () => close.current());
+  useSheetDrag(ref, {
+    enabled: dragToClose && !closing && matchMedia(layoutMedia.phone).matches,
+    onClose,
+  });
   // biome-ignore lint/correctness/useExhaustiveDependencies: setup belongs to the opening; a rerun would steal focus.
   useEffect(() => {
     const trigger = document.activeElement;

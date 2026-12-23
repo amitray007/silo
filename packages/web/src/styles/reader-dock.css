@@ -256,12 +256,15 @@
   .silo-reader:has(.silo-reader-prose) {
     padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
   }
+  .silo-type-sheet .silo-menu-grab {
+    display: block;
+  }
 }
 
 /* Touch: controls reach 40px (docs/rules/web-react.md). */
 @media (max-width: 640px), (pointer: coarse) {
   .silo-reader-dockbtn {
-    height: 40px;
+    height: 44px;
   }
   .silo-stepper-btn {
     min-width: 40px;
