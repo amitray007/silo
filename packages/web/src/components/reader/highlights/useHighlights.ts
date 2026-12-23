@@ -80,7 +80,13 @@ export function useHighlights({
     map,
     enabled: canWrite || selectable,
   });
-  const [openNote, setOpenNote] = useState<string | null>(null);
+  const [openNote, setOpenNoteId] = useState<string | null>(null);
+  // Set when a note opens to be written, not only read.
+  const [typingNote, setTypingNote] = useState<string | null>(null);
+  const setOpenNote = useCallback((id: string | null, typing = false) => {
+    setTypingNote(typing ? id : null);
+    setOpenNoteId(id);
+  }, []);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -125,10 +131,10 @@ export function useHighlights({
         window.getSelection()?.removeAllRanges();
         clear();
       }
-      if (opts.note) setOpenNote(id);
+      if (opts.note) setOpenNote(id, true);
       return saved;
     },
-    [pending, map, canWrite, resolved, add, setColor, clear, fail],
+    [pending, map, canWrite, resolved, add, setColor, clear, fail, setOpenNote],
   );
 
   // Colours the toolbar picker must turn off for the current selection.
@@ -202,7 +208,7 @@ export function useHighlights({
     [find, scroll],
   );
 
-  const closeNote = useCallback(() => setOpenNote(null), []);
+  const closeNote = useCallback(() => setOpenNote(null), [setOpenNote]);
 
   return {
     items,
@@ -218,6 +224,7 @@ export function useHighlights({
     create,
     pick: useCallback((picked: HighlightColor) => create(picked, { exact: true }), [create]),
     openNote,
+    typingNote,
     openNoteItem: find(openNote),
     setOpenNote,
     closeNote,

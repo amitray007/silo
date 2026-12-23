@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { layoutMedia } from '../../../lib/breakpoints';
 import type { HighlightColor } from '../../../lib/highlights';
 import { SidebarControlContext } from '../../SidebarControlContext';
 import type { ResolvedHighlight } from '../highlights/useHighlightLayer';
@@ -157,9 +158,10 @@ type Setup = {
   groups?: NoteGroup[];
   lane?: Partial<NotesLaneApi>;
   sidebar?: { collapsed: boolean; freed: number };
+  api?: Partial<HighlightsApi>;
 };
 
-function mount({ groups = [], lane: laneOverrides, sidebar }: Setup = {}) {
+function mount({ groups = [], lane: laneOverrides, sidebar, api: apiOverrides }: Setup = {}) {
   document.body.innerHTML = '';
   const scroll = document.createElement('div');
   const article = document.createElement('article');
@@ -183,6 +185,7 @@ function mount({ groups = [], lane: laneOverrides, sidebar }: Setup = {}) {
     resolved: groups.flatMap((g) => g.items),
     setNote: vi.fn(),
     remove: vi.fn(),
+    ...apiOverrides,
   };
   const listeners = new Set<() => (() => void) | undefined>();
   const current = { groups, frameTop: 0, rangeYs: new Map<string, number>() };
@@ -523,4 +526,31 @@ it('exposes unmounted notes to screen readers and moves keyboard focus across th
   expect(document.activeElement?.closest<HTMLElement>('[data-group]')?.dataset.group).toBe(
     `p${nextPara}`,
   );
+});
+
+it('is a sheet on phones: no second close button, and a tapped note gives way to its passage', () => {
+  vi.spyOn(window, 'matchMedia').mockImplementation(
+    (query) =>
+      ({
+        matches: query === layoutMedia.phone,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }) as unknown as MediaQueryList,
+  );
+  geometry = () => NARROW;
+  const close = vi.fn();
+  const jump = vi.fn();
+  const { panel } = mount({
+    groups: [group(2, ['a'], 190)],
+    lane: { close },
+    api: { jump },
+  });
+  const sheet = panel.querySelector<HTMLElement>('[role="dialog"][aria-label="Notes"]');
+  expect(sheet?.className).toContain('silo-notes-sheet');
+  expect(panel.querySelector('.silo-lane-close')).toBeNull();
+  expect(panel.querySelector('aside')).toBeNull();
+  fireEvent.click(sheet?.querySelector('.silo-lnote-snippet') as HTMLElement);
+  expect(close).toHaveBeenCalled();
+  expect(jump).toHaveBeenCalledWith('a');
+  vi.restoreAllMocks();
 });

@@ -75,6 +75,7 @@ export function HighlightsLayer({
           container={container}
           onRecolor={api.recolor}
           onSetNote={api.setNote}
+          typing={api.typingNote === openNoteItem.id}
           onDelete={api.remove}
           onClose={lane.closeNote}
           onBack={lane.backTo ? lane.back : undefined}

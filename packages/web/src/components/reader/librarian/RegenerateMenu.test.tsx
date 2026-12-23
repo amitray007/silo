@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AiProviderJson } from '../../../api/types';
+import { layoutMedia } from '../../../lib/breakpoints';
 import { RegenerateMenu } from './RegenerateMenu';
 
 const hooks = vi.hoisted(() => ({ providers: [] as AiProviderJson[] }));
@@ -111,5 +112,28 @@ describe('RegenerateMenu', () => {
     open();
     fireEvent.pointerDown(document.body);
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
+describe('RegenerateMenu on a phone', () => {
+  beforeEach(() => {
+    vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query) =>
+        ({
+          matches: query === layoutMedia.phone,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        }) as unknown as MediaQueryList,
+    );
+    return () => vi.restoreAllMocks();
+  });
+
+  it('is a sheet with no keyboard on open, and Close dismisses it', () => {
+    const { dialog } = open();
+    expect(dialog.className).toContain('silo-sheet');
+    expect(document.activeElement).not.toBe(within(dialog).getByRole('combobox'));
+    expect(within(dialog).getByText(/Your default stays/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: 'Regenerate answer' })).toBeNull();
   });
 });

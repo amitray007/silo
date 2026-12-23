@@ -65,7 +65,6 @@ export function ReaderSettings({
             className="silo-reader-more-menu silo-reader-settings"
             role="dialog"
             label="View settings"
-            sheet={false}
             onClose={() => setOpen(false)}
           >
             <div id={id}>
