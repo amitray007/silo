@@ -14,7 +14,14 @@ const ONE = '00000000-0000-4000-8000-000000000001';
 const TWO = '00000000-0000-4000-8000-000000000002';
 const FAKE = '00000000-0000-4000-8000-0000000000ff';
 
+/** A keyboard focus: jsdom has no focus-visible of its own. */
+function keyboardFocus(pill: HTMLElement) {
+  vi.spyOn(pill, 'matches').mockReturnValue(true);
+  fireEvent.focus(pill);
+}
+
 function stubLinks() {
+  vi.stubGlobal('matchMedia', () => ({ matches: true }));
   const fetcher = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes(FAKE)) return new Response('{}', { status: 404 });
@@ -79,11 +86,22 @@ it('opens a card on hover and focus with site, saved date and title, and Escape 
   fireEvent.keyDown(pill, { key: 'Escape' });
   expect(screen.queryByRole('tooltip')).toBeNull();
   fireEvent.mouseLeave(pill);
-  fireEvent.focus(pill);
+  keyboardFocus(pill);
   expect(screen.getByRole('tooltip')).toBeTruthy();
   fireEvent.blur(pill);
   expect(screen.queryByRole('tooltip')).toBeNull();
   expect(fetcher.mock.calls.filter(([url]) => String(url).includes(ONE))).toHaveLength(1);
+});
+
+it('stays closed on a tap: no hover pointer and no visible focus', async () => {
+  stubLinks();
+  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  reply(`[One](/?link=${ONE})`);
+  const pill = await screen.findByRole('link', { name: 'One' });
+  vi.spyOn(pill, 'matches').mockReturnValue(false);
+  fireEvent.mouseEnter(pill);
+  fireEvent.focus(pill);
+  expect(screen.queryByRole('tooltip')).toBeNull();
 });
 
 it('shows an external citation as a pill with its link text in a new tab', async () => {
@@ -158,7 +176,7 @@ it('keeps the card open while the pointer moves onto it, then closes it', async 
 it('closes the card when the page scrolls', async () => {
   stubLinks();
   reply(`[One](/?link=${ONE})`);
-  fireEvent.focus(await screen.findByRole('link', { name: 'One' }));
+  keyboardFocus(await screen.findByRole('link', { name: 'One' }));
   fireEvent.scroll(window);
   expect(screen.queryByRole('tooltip')).toBeNull();
 });

@@ -261,26 +261,26 @@
   }
 }
 
-/* Touch: controls reach 40px (docs/rules/web-react.md). */
-@media (max-width: 640px), (pointer: coarse) {
+/* Touch: controls reach 44px (docs/rules/web-react.md). */
+@media (max-width: 644px), (pointer: coarse) {
   .silo-reader-dockbtn {
     height: 44px;
   }
   .silo-stepper-btn {
-    min-width: 40px;
-    height: 40px;
+    min-width: 44px;
+    height: 44px;
   }
   .silo-sheet-head .silo-reader-iconbtn {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
   }
   .silo-stepper-value {
     min-width: 48px;
-    line-height: 40px;
+    line-height: 44px;
   }
   .silo-type-sheet .silo-reader-segment [role="radio"] {
-    min-height: 40px;
-    min-width: 40px;
+    min-height: 44px;
+    min-width: 44px;
   }
 }
 

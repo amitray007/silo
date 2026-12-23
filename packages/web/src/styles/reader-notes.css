@@ -530,3 +530,11 @@ span.silo-lnote-snippet {
     animation: none;
   }
 }
+
+@media (max-width: 640px), (pointer: coarse) {
+  .silo-marker::before {
+    content: "";
+    position: absolute;
+    inset: min(0px, calc((100% - 44px) / 2));
+  }
+}
