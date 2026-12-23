@@ -538,7 +538,9 @@
   }
   /* Dot size plus gap is 44px, so the ::before cells meet without overlapping. */
   .silo-colors {
+    align-items: center;
     gap: 16px;
+    min-height: 44px;
   }
   .silo-color {
     position: relative;

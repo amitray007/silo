@@ -42,7 +42,8 @@ bottom sheets for row, reader, feed and tag menus.
   is scrolled to its top. A sheet closes past 30% of its height (at most 120px) or on a quick flick.
   Reduced motion skips the settle animation.
 - **A sheet does not open the keyboard by itself.** Focus lands on the sheet, not on its search
-  field. Rename, Add feed and search are for typing, so they still focus the field.
+  field. Rename, Add feed, Add link, search and a new note are for typing, so they still focus the
+  field.
 - **Bottom bar:** Library, Feeds, Chat (when ready), Search, More. The icons stay unlabeled.
 - **Settings:** a list of sections, then one screen per section with a back button. A deep link
   opens its section directly.
@@ -52,6 +53,8 @@ bottom sheets for row, reader, feed and tag menus.
 - **Citation cards and hover previews** are hover help, and their link carries the same content.
   They stay off on touch.
 - **Touch targets** are 44px on phones and coarse pointers. This replaces the 40px rule.
+- **Feed posts below 390px:** Save and Archive move from the reader head into More, because seven
+  44px controls do not fit beside the Reader and Live switch.
 - **Left alone:** wide tables inside a saved article or an answer scroll in their own block. They are
   the page's content, and cards would change it.
 

@@ -1940,7 +1940,7 @@ button.silo-reasoning-head[aria-expanded="true"] svg {
 }
 
 /* Touch: controls reach 44px (docs/rules/web-react.md). */
-@media (max-width: 644px), (pointer: coarse) {
+@media (max-width: 640px), (pointer: coarse) {
   .silo-composer textarea {
     font-size: 16px;
   }
@@ -2029,7 +2029,7 @@ button.silo-reasoning-head[aria-expanded="true"] svg {
 }
 
 /* Touch: the page's controls reach 44px too. */
-@media (max-width: 644px), (pointer: coarse) {
+@media (max-width: 640px), (pointer: coarse) {
   .silo-chat-item .silo-row-actions {
     top: 50%;
     translate: 0 -50%;
@@ -2044,7 +2044,7 @@ button.silo-reasoning-head[aria-expanded="true"] svg {
   }
 }
 /* On a phone the title needs the room; the article link keeps its arrow. */
-@media (max-width: 644px) {
+@media (max-width: 640px) {
   .silo-chatpage-article > span {
     display: none;
   }

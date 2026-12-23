@@ -491,7 +491,7 @@ span.silo-lnote-snippet {
 }
 @media (max-width: 640px), (pointer: coarse) {
   .silo-layers li button {
-    min-height: 40px;
+    min-height: 44px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

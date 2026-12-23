@@ -2566,7 +2566,7 @@ div.silo-reader-notecard {
 }
 
 /* Touch fit: 44px hit areas on phones and coarse pointers. Hit areas grow; the look stays. */
-@media (max-width: 644px), (pointer: coarse) {
+@media (max-width: 640px), (pointer: coarse) {
   .silo-reader-head .silo-reader-iconbtn {
     width: 44px;
     height: 44px;
@@ -2742,6 +2742,10 @@ div.silo-reader-notecard {
   .silo-sheet.silo-reader-settings .silo-reader-settings-row {
     min-height: 48px;
   }
+  .silo-sheet.silo-reader-settings .silo-toggle {
+    width: 44px;
+    height: 44px;
+  }
 }
 
 /* The reader head at phone widths: five 44px buttons and the segment leave no room for gaps. */
@@ -2763,5 +2767,21 @@ div.silo-reader-notecard {
 @media (max-width: 359px) {
   .silo-player-length {
     display: none;
+  }
+}
+
+/* A post's video can share its row with a photo; that cell has room for the buttons only. */
+@media (max-width: 640px) {
+  .silo-player {
+    container-type: inline-size;
+  }
+  @container (max-width: 280px) {
+    .silo-player-time,
+    .silo-player-seek {
+      display: none;
+    }
+    .silo-player-bar {
+      justify-content: space-between;
+    }
   }
 }
