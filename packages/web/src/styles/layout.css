@@ -2649,7 +2649,6 @@ div.silo-reader-notecard {
     width: 44px;
     height: 44px;
   }
-  .silo-panehead > .silo-icon-btn-sm,
   .silo-sidebar .silo-nav-item,
   .silo-tags-header,
   .silo-tags-toggle,
@@ -2663,6 +2662,14 @@ div.silo-reader-notecard {
   .silo-logo-link {
     min-height: 44px;
     justify-content: center;
+  }
+  .silo-panehead .silo-icon-btn-sm {
+    position: relative;
+  }
+  .silo-panehead .silo-icon-btn-sm::after {
+    content: "";
+    position: absolute;
+    inset: -6px 0;
   }
   /* The drawn box stays 20px tall; the hit area reaches 44px. */
   .silo-collection-trigger {
