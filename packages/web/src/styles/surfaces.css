@@ -405,6 +405,22 @@
   align-items: center;
   gap: 8px;
 }
+.silo-ai-key-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.silo-ai-key-row > input {
+  flex: 1;
+  min-width: 0;
+}
+@media (max-width: 640px) {
+  /* The field takes its own line above the two buttons. */
+  .silo-ai-key-row > input {
+    flex-basis: 100%;
+  }
+}
 .silo-settings-btn.silo-ai-provider-primary {
   min-width: 76px;
   text-align: center;
@@ -424,8 +440,10 @@
   width: 16px;
   height: 16px;
 }
-.silo-ai-provider-menu .silo-menu-grab {
-  display: none;
+@media (min-width: 641px) {
+  .silo-ai-provider-menu .silo-menu-grab {
+    display: none;
+  }
 }
 /* RowPopover uses an inline library z-index; Settings menus sit above its modal. */
 .silo-row-menu-portal:has(.silo-ai-provider-menu) {
@@ -674,11 +692,12 @@
     padding: 0;
   }
   .silo-modal-panel-settings {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
     width: 100%;
     height: 100%;
     max-height: 100%;
-    flex-direction: column;
     border: 0;
     border-radius: 0;
     animation: siloSheetIn 0.24s var(--ease-drawer);
@@ -686,6 +705,8 @@
   /* Title and close share one 52px row; the close button sits in the flow
      (not absolute) so it can never cover the tab strip below. */
   .silo-modal-panel-settings > .silo-modal-header {
+    grid-area: 1 / 1;
+    justify-content: flex-start;
     position: relative;
     min-height: 52px;
     padding: calc(6px + env(safe-area-inset-top, 0px)) 8px 6px 18px;
@@ -693,6 +714,9 @@
   }
   .silo-modal-panel-settings > .silo-modal-header h2 {
     display: block;
+    min-width: 0;
+    flex: 1;
+    outline: none;
     font-size: 17px;
     line-height: 24px;
   }
@@ -700,35 +724,75 @@
     position: static;
     flex: none;
   }
-  .silo-settings-tabs {
-    flex: none;
-    width: 100%;
-    flex-direction: row;
-    overflow-x: auto;
-    border-right: 0;
-    border-bottom: 0.5px solid var(--line);
-    padding: 0 8px 8px;
-    gap: 4px;
-    scroll-padding-inline: 8px;
-  }
-  /* The last tab fades out while more tabs wait off-screen, and the fade
-     lifts as the strip scrolls to its end. */
-  @supports (animation-timeline: scroll()) {
-    .silo-settings-tabs {
-      mask-image: linear-gradient(to right, #000 calc(100% - var(--silo-tabs-fade)), transparent);
-      animation: siloTabsFade linear both;
-      animation-timeline: scroll(self inline);
-    }
-  }
-  .silo-settings-nav-title {
-    display: none;
-  }
-  .silo-settings-tab {
-    flex: none;
-    min-height: 40px;
-  }
   .silo-settings-panel {
-    padding: 20px 18px calc(24px + env(safe-area-inset-bottom, 0px));
+    grid-area: 2 / 1;
+    padding: 12px 18px calc(24px + env(safe-area-inset-bottom, 0px));
+    background: var(--bg2);
+  }
+  .silo-settings-list {
+    grid-area: 2 / 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 4px 8px calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+  .silo-settings-list[data-covered] {
+    visibility: hidden;
+  }
+  .silo-settings-row {
+    display: flex;
+    width: 100%;
+    min-height: 64px;
+    align-items: center;
+    gap: var(--s3);
+    padding: 10px;
+    border: 0;
+    border-bottom: 0.5px solid var(--line);
+    background: none;
+    color: var(--ink);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .silo-settings-row:active {
+    background: var(--sel);
+  }
+  .silo-settings-row > span {
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .silo-settings-row-name {
+    font-size: 16px;
+    font-weight: 500;
+  }
+  .silo-settings-row-about {
+    color: var(--mut);
+    font-size: 13px;
+    line-height: 18px;
+  }
+  .silo-settings-row > .silo-reader-icon {
+    flex: none;
+    color: var(--fnt);
+    transform: rotate(180deg);
+  }
+  .silo-settings-back {
+    display: grid;
+    width: 44px;
+    height: 44px;
+    flex: none;
+    place-items: center;
+    margin-left: -10px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .silo-settings-back:active {
+    background: var(--sel);
   }
   /* The divider above a field needs room below it. */
   .silo-lc-try {
@@ -796,20 +860,6 @@
   }
   .silo-centered-panel {
     padding: 48px 18px;
-  }
-}
-@property --silo-tabs-fade {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 32px;
-}
-@keyframes siloTabsFade {
-  0%,
-  90% {
-    --silo-tabs-fade: 32px;
-  }
-  100% {
-    --silo-tabs-fade: 0px;
   }
 }
 @keyframes siloSheetIn {
@@ -1911,9 +1961,6 @@
   z-index: 60;
   pointer-events: none;
 }
-.silo-model-picker-scrim {
-  display: none;
-}
 .silo-model-picker-popover {
   --model-popover-bg: var(--bg2);
   position: fixed;
@@ -1939,7 +1986,7 @@
 }
 /* Tertiary text fails on this lifted fill and its highlight, so it uses --mut. */
 :root[data-theme="dark"]
-  .silo-model-picker-popover
+  :is(.silo-model-picker-popover, .silo-model-picker-sheet)
   :is(
     [cmdk-group-heading],
     [cmdk-empty],
@@ -1949,35 +1996,35 @@
   ) {
   color: var(--mut);
 }
-.silo-model-picker-popover .silo-palette-input {
+:is(.silo-model-picker-popover, .silo-model-picker-sheet) .silo-palette-input {
   height: 36px;
   min-height: 36px;
   gap: var(--s2);
   padding: 0 var(--s3);
 }
-.silo-model-picker-popover .silo-palette-input > svg {
+:is(.silo-model-picker-popover, .silo-model-picker-sheet) .silo-palette-input > svg {
   flex: none;
   width: var(--s4);
   height: var(--s4);
 }
-.silo-model-picker-popover .silo-palette-input input {
+:is(.silo-model-picker-popover, .silo-model-picker-sheet) .silo-palette-input input {
   height: 36px;
   font-size: var(--text-sm);
 }
-.silo-model-picker-popover [cmdk-root] {
+:is(.silo-model-picker-popover, .silo-model-picker-sheet) [cmdk-root] {
   display: flex;
   flex: 1;
   flex-direction: column;
   min-height: 0;
 }
-.silo-model-picker-popover [cmdk-list] {
+:is(.silo-model-picker-popover, .silo-model-picker-sheet) [cmdk-list] {
   max-height: 320px;
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
   padding: var(--s1);
 }
-.silo-model-picker-popover [cmdk-group-heading] {
+:is(.silo-model-picker-popover, .silo-model-picker-sheet) [cmdk-group-heading] {
   display: flex;
   align-items: center;
   gap: var(--s1-5);
@@ -1987,7 +2034,7 @@
   font-weight: 500;
   line-height: var(--s4);
 }
-.silo-model-picker-popover [cmdk-empty] {
+:is(.silo-model-picker-popover, .silo-model-picker-sheet) [cmdk-empty] {
   padding: 24px 12px;
   text-align: center;
   color: var(--fnt);
@@ -2124,15 +2171,7 @@
     height: var(--s10);
     min-height: var(--s10);
   }
-  .silo-model-picker-scrim {
-    display: block;
-    position: absolute;
-    inset: 0;
-    border: 0;
-    background: var(--scrim);
-    backdrop-filter: blur(4px);
-    pointer-events: auto;
-  }
+  /* The reader's Regenerate menu still places this surface itself. */
   .silo-model-picker-popover {
     top: auto;
     right: 0;
@@ -2143,6 +2182,33 @@
     max-height: 70dvh;
     border-radius: var(--s2) var(--s2) 0 0;
     padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .silo-menu-sheet-layer > .silo-model-picker-sheet {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    height: calc(var(--silo-chat-viewport-height, 100dvh) * 0.8);
+    font-size: 14px;
+  }
+  .silo-model-picker-sheet .silo-palette-input {
+    height: 48px;
+    min-height: 48px;
+  }
+  .silo-model-picker-sheet .silo-palette-input input {
+    height: 48px;
+    font-size: 16px;
+  }
+  .silo-model-picker-sheet [cmdk-list] {
+    flex: 1;
+    max-height: none;
+  }
+  .silo-model-picker-sheet .silo-model-chip {
+    min-width: 44px;
+    height: 44px;
+  }
+  .silo-model-picker-sheet .silo-palette-row.silo-model-option {
+    height: 52px;
+    min-height: 52px;
   }
 }
 
@@ -2521,5 +2587,90 @@
 @media (max-width: 640px) {
   .silo-lc-site-lists {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The two phone levels of Settings slide a short way in. */
+@media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
+  .silo-settings-panel[data-slide] {
+    animation: siloSectionIn 200ms var(--ease-drawer);
+  }
+  .silo-settings-list[data-slide]:not([data-covered]) {
+    animation: siloListIn 200ms var(--ease-drawer);
+  }
+}
+@keyframes siloSectionIn {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+@keyframes siloListIn {
+  from {
+    opacity: 0;
+    transform: translateX(-24px);
+  }
+}
+
+/* A copyable value is one line on desktop; a phone shows all of it. */
+.silo-modal-panel .silo-copy-code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  color: var(--ink);
+}
+@media (max-width: 640px) {
+  .silo-modal-panel .silo-copy-code {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .silo-settings-panel :is(button, input, select) {
+    min-height: 44px;
+  }
+  .silo-settings-panel button {
+    min-width: 44px;
+  }
+  .silo-settings-close,
+  .silo-settings-btn.silo-ai-provider-more,
+  .silo-settings-panel .silo-settings-select-trigger,
+  .silo-settings-panel .silo-model-picker-trigger,
+  .silo-settings-panel .silo-chat-settings :is(.silo-stepper-btn, [role="radio"]),
+  .silo-settings-panel :is(.silo-plugin-disclosure, .silo-toggle) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .silo-settings-close,
+  .silo-settings-btn.silo-ai-provider-more,
+  .silo-settings-panel .silo-plugin-disclosure {
+    height: 44px;
+  }
+  .silo-settings-btn.silo-ai-provider-more {
+    width: 44px;
+  }
+}
+@media (pointer: coarse) {
+  .silo-settings-btn.silo-qa-icon {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
+  .silo-qa-controls .silo-settings-btn:not(.silo-qa-icon),
+  .silo-lc-chip {
+    min-height: 44px;
+  }
+  .silo-lc-chip-x {
+    width: 44px;
+    height: 44px;
+  }
+}
+@media (max-width: 640px) {
+  /* The model trigger gives way to the switch beside it. */
+  .silo-settings-panel .silo-model-picker {
+    flex: 1;
+    min-width: 0;
   }
 }

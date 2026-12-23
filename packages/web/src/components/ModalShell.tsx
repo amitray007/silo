@@ -1,4 +1,4 @@
-import { type CSSProperties, type ReactNode, useEffect, useRef } from 'react';
+import { type CSSProperties, type ReactNode, type RefObject, useEffect, useRef } from 'react';
 import { layoutMedia } from '../lib/breakpoints';
 import { useOverlayHistory } from '../lib/overlayHistory';
 import { useEscapeLayer } from '../lib/useEscapeLayer';
@@ -190,16 +190,25 @@ export function ModalHeader({
   title,
   onClose,
   leading,
+  start,
+  titleRef,
   showCloseIcon = true,
 }: {
   title: string;
   onClose: () => void;
   leading?: ReactNode;
+  /** A control before the title, such as a back button. */
+  start?: ReactNode;
+  /** Makes the title focusable from code. */
+  titleRef?: RefObject<HTMLHeadingElement | null> | undefined;
   showCloseIcon?: boolean;
 }) {
   return (
     <div className="silo-modal-header">
-      <h2>{title}</h2>
+      {start}
+      <h2 ref={titleRef} tabIndex={titleRef ? -1 : undefined}>
+        {title}
+      </h2>
       {leading}
       {showCloseIcon && (
         <button type="button" onClick={onClose} aria-label="Close" className="silo-settings-close">

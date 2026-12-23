@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { ApiError, apiPost, apiUrl } from '../../api/client';
+import { layoutMedia, useMediaQuery } from '../../lib/breakpoints';
 import { rowDesc, rowLabel, settingsRow, settingsRowDivided } from './rowStyles';
+import { SettingsSelect } from './SettingsSelect';
 
 type ExportFormat = 'json' | 'yaml' | 'csv';
 
@@ -215,6 +217,7 @@ function ImportStatusLine({ state }: { state: ImportState }) {
  * POST → summarize) is fully built and curl-testable today.
  */
 export function ImportExportTab() {
+  const phone = useMediaQuery(layoutMedia.phone);
   const [format, setFormat] = useState<ExportFormat>('json');
   const [importState, setImportState] = useState<ImportState>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -288,7 +291,16 @@ export function ImportExportTab() {
           <div style={rowDesc}>Your whole library</div>
         </div>
         <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <ExportFormatDropdown value={format} onChange={setFormat} />
+          {phone ? (
+            <SettingsSelect
+              ariaLabel="Export format"
+              value={format}
+              groups={[{ options: [...EXPORT_FORMAT_OPTIONS] }]}
+              onChange={setFormat}
+            />
+          ) : (
+            <ExportFormatDropdown value={format} onChange={setFormat} />
+          )}
           <button
             type="button"
             className="silo-settings-btn"
