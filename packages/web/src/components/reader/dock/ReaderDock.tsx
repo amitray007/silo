@@ -15,6 +15,7 @@ import { createPortal } from 'react-dom';
 import { useAi, useSaveReadingPosition } from '../../../api/hooks';
 import { useHasLibrarianChat } from '../../../api/librarian';
 import type { LinkJson } from '../../../api/types';
+import { layoutMedia, useMediaQuery } from '../../../lib/breakpoints';
 import { isFeedPost } from '../../../lib/isFeedPost';
 import { deriveTitleFromUrl } from '../../../lib/url';
 import { clearArticleSelection, useDockHistory } from '../../../lib/useDockHistory';
@@ -484,8 +485,10 @@ function DockSurface({
     returnChatFocus.current = !!host.querySelector('.silo-chat')?.contains(document.activeElement);
     setOpenId(null);
   };
+  // On phones Notes is a sheet that owns its history entry.
+  const phone = useMediaQuery(layoutMedia.phone);
   useDockHistory(
-    openId !== null || lane.open,
+    openId !== null || (lane.open && !phone),
     () => {
       lane.close();
       if (openId === 'ask') foldChat();

@@ -499,3 +499,34 @@ span.silo-lnote-snippet {
     animation: none;
   }
 }
+
+/* Notes and layers as phone sheets. */
+@media (max-width: 640px) {
+  .silo-menu-sheet-layer > .silo-sheet.silo-notes-sheet {
+    max-height: calc(var(--silo-chat-viewport-height, 100dvh) * 0.85);
+  }
+  .silo-notes-sheet .silo-lane-overlay-body {
+    overflow: visible;
+    padding: var(--s2) var(--s2) var(--s3);
+  }
+  .silo-notes-sheet .silo-lnote-actions button {
+    width: 44px;
+    height: 44px;
+  }
+  .silo-notes-sheet .silo-lnote-add {
+    height: 44px;
+    line-height: 44px;
+  }
+  .silo-notes-sheet button.silo-lnote-text,
+  .silo-notes-sheet button.silo-lnote-snippet {
+    min-height: 44px;
+  }
+  .silo-layers-sheet .silo-layers {
+    position: static;
+    width: 100%;
+    max-height: none;
+    background: none;
+    box-shadow: none;
+    animation: none;
+  }
+}

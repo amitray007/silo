@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HighlightJson } from '../../../api/types';
+import { layoutMedia } from '../../../lib/breakpoints';
 import { NotePopover } from './NotePopover';
 import type { ResolvedHighlight } from './useHighlightLayer';
 
@@ -51,7 +52,11 @@ beforeEach(() => {
 });
 afterEach(() => restore());
 
-function setup(item = resolved('a', 4, 9, 'yellow'), all: ResolvedHighlight[] = [item]) {
+function setup(
+  item = resolved('a', 4, 9, 'yellow'),
+  all: ResolvedHighlight[] = [item],
+  typing = false,
+) {
   const props = {
     onRecolor: vi.fn(),
     onSetNote: vi.fn(),
@@ -59,7 +64,14 @@ function setup(item = resolved('a', 4, 9, 'yellow'), all: ResolvedHighlight[] = 
     onClose: vi.fn(),
   };
   const view = render(
-    <NotePopover item={item} all={all} scroll={scroll} container={container} {...props} />,
+    <NotePopover
+      item={item}
+      all={all}
+      scroll={scroll}
+      container={container}
+      typing={typing}
+      {...props}
+    />,
   );
   return { ...props, view };
 }
@@ -181,4 +193,52 @@ it('keeps the caret and does not save when the parent re-renders while typing', 
   expect(document.activeElement).toBe(field);
   expect(field.selectionStart).toBe(4);
   expect(field.value).toBe('half a thou');
+});
+
+describe('on a phone', () => {
+  beforeEach(() => {
+    vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query) =>
+        ({
+          matches: query === layoutMedia.phone,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        }) as unknown as MediaQueryList,
+    );
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  const type = () =>
+    fireEvent.change(screen.getByRole('textbox', { name: 'Note' }), { target: { value: 'typed' } });
+
+  it('is a sheet that raises no keyboard unless the note opened to be written', () => {
+    const { view } = setup();
+    expect(screen.getByRole('dialog', { name: 'Note' }).className).toContain('silo-sheet');
+    expect(document.activeElement).not.toBe(screen.getByRole('textbox', { name: 'Note' }));
+    view.unmount();
+    setup(undefined, undefined, true);
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Note' }));
+  });
+
+  it.each([
+    ['Close', () => fireEvent.click(screen.getByRole('button', { name: 'Close' }))],
+    ['the scrim', () => fireEvent.click(screen.getByRole('button', { name: 'Close menu' }))],
+    ['Escape', () => fireEvent.keyDown(document.body, { key: 'Escape' })],
+  ])('saves a typed note when closed by %s', (_, leave) => {
+    const props = setup();
+    type();
+    leave();
+    expect(props.onClose).toHaveBeenCalled();
+    // The parent unmounts it, which is what saves for Back and drag too.
+    props.view.unmount();
+    expect(props.onSetNote).toHaveBeenCalledWith('a', 'typed');
+  });
+
+  it('does not save on the way out after delete', () => {
+    const props = setup();
+    type();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete highlight' }));
+    props.view.unmount();
+    expect(props.onSetNote).not.toHaveBeenCalled();
+  });
 });

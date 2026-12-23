@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { layoutMedia, useMediaQuery } from '../../../lib/breakpoints';
 import { frameThrottle } from '../../../lib/frameThrottle';
 import { HIGHLIGHT_COLORS, HIGHLIGHT_NOTE_MAX, type HighlightColor } from '../../../lib/highlights';
 import { useEscapeLayer } from '../../../lib/useEscapeLayer';
+import { PhoneSheet } from '../../PhoneSheet';
 import { ReaderIcon } from '../ReaderIcon';
 import { pointInLineBoxes } from './hitTest';
 import { blockedColors, colorsUsedByOverlaps } from './overlap';
@@ -26,6 +28,7 @@ export function NotePopover({
   onDelete,
   onClose,
   onBack,
+  typing = false,
 }: {
   item: ResolvedHighlight;
   all: readonly ResolvedHighlight[];
@@ -37,7 +40,12 @@ export function NotePopover({
   onClose: () => void;
   /** Set when the popover was opened from the layers list: a way back to it. */
   onBack?: (() => void) | undefined;
+  /** Opened to write the note: phones raise the keyboard only then. */
+  typing?: boolean;
 }) {
+  const phone = useMediaQuery(layoutMedia.phone);
+  const sheet = useRef<HTMLDivElement>(null);
+  const takeFocus = useRef(typing);
   const saved = item.highlight.note ?? '';
   const [, tick] = useState(0);
   const [draft, setDraft] = useState(saved);
@@ -46,7 +54,7 @@ export function NotePopover({
   const latest = useRef({ draft, id: item.id, saved, range: item.range, onClose, onSetNote });
   latest.current = { draft, id: item.id, saved, range: item.range, onClose, onSetNote };
   // The newest handlers are read at call time, so a parent re-render never re-runs the effect below.
-  useEscapeLayer(true, () => latest.current.onClose());
+  useEscapeLayer(!phone, () => latest.current.onClose());
 
   // Size the field to its text.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the draft changes the height.
@@ -59,8 +67,21 @@ export function NotePopover({
 
   useEffect(() => {
     const el = field.current;
-    el?.focus({ preventScroll: true });
-    el?.setSelectionRange(el.value.length, el.value.length);
+    if (!phone || takeFocus.current) {
+      el?.focus({ preventScroll: true });
+      el?.setSelectionRange(el.value.length, el.value.length);
+    }
+    const save = () => {
+      const { draft: text, id, saved: before, onSetNote: write } = latest.current;
+      if (text !== before) write(id, text);
+    };
+    if (phone) {
+      // Lift the passage above the sheet.
+      const passage = Array.from(latest.current.range.getClientRects()).at(-1);
+      const top = window.innerHeight - (sheet.current?.offsetHeight ?? 0) - 16;
+      if (passage && passage.bottom > top) scroll.scrollTop += passage.bottom - top;
+      return save;
+    }
     const frame = frameThrottle(() => tick((value) => value + 1));
     const follow = frame.run;
     const outside = (event: MouseEvent) => {
@@ -78,28 +99,14 @@ export function NotePopover({
       document.removeEventListener('mousedown', outside);
       frame.cancel();
       // Save on close.
-      const { draft: text, id, saved: before, onSetNote: save } = latest.current;
-      if (text !== before) save(id, text);
+      save();
     };
-  }, [scroll]);
+  }, [scroll, phone]);
 
   // Colours of the highlights this one overlaps are off, unless every colour is taken.
   const blocked = blockedColors(colorsUsedByOverlaps(item.start, item.end, all, item.id));
-  const rects = Array.from(item.range.getClientRects());
-  const first = rects[0];
-  const last = rects.at(-1);
-  if (!first || !last) return null;
-  const left = Math.min(Math.max(EDGE, first.left), window.innerWidth - WIDTH - EDGE);
-  const top = last.bottom + 6;
-  return createPortal(
-    <div
-      className="silo-notepop"
-      ref={box}
-      role="dialog"
-      aria-label="Note"
-      style={{ left, top }}
-      data-reader-menu
-    >
+  const body = (
+    <>
       {onBack && (
         <button type="button" className="silo-notepop-back" onClick={onBack}>
           <ReaderIcon name="back" size={14} />
@@ -160,6 +167,36 @@ export function NotePopover({
           <ReaderIcon name="trash" size={15} />
         </button>
       </div>
+    </>
+  );
+  if (phone)
+    return (
+      <PhoneSheet
+        label="Note"
+        className="silo-notepop-sheet"
+        container={container}
+        panelRef={sheet}
+        onClose={onClose}
+      >
+        {body}
+      </PhoneSheet>
+    );
+  const rects = Array.from(item.range.getClientRects());
+  const first = rects[0];
+  const last = rects.at(-1);
+  if (!first || !last) return null;
+  const left = Math.min(Math.max(EDGE, first.left), window.innerWidth - WIDTH - EDGE);
+  const top = last.bottom + 6;
+  return createPortal(
+    <div
+      className="silo-notepop"
+      ref={box}
+      role="dialog"
+      aria-label="Note"
+      style={{ left, top }}
+      data-reader-menu
+    >
+      {body}
     </div>,
     container,
   );

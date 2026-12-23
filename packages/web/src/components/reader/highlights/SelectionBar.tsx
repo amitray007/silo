@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLibrarianActions } from '../../../api/librarian';
+import { layoutMedia, useMediaQuery } from '../../../lib/breakpoints';
 import type { HighlightColor } from '../../../lib/highlights';
 import { isWord, passageChips } from '../../../lib/librarianActions';
+import { useOverlayHistory } from '../../../lib/overlayHistory';
 import { isCoarsePointer } from '../../../lib/pointer';
 import { useEscapeLayer } from '../../../lib/useEscapeLayer';
 import { useSurfaceMotion } from '../../../lib/useSurfaceMotion';
@@ -63,6 +65,18 @@ function escapeStep(open: { composer: boolean; answer: boolean; picker: boolean;
   if (open.answer) return 'answer';
   if (open.picker) return 'picker';
   return open.menu ? 'menu' : 'surface';
+}
+
+/** On phones Back steps out of a composer or answer before it leaves the reader. */
+function usePhoneBack(
+  selected: boolean,
+  phase: SurfacePhase,
+  actions: Record<'composer' | 'answer', () => void>,
+) {
+  const phone = useMediaQuery(layoutMedia.phone);
+  useOverlayHistory(phone && selected && phase !== 'bar', () => {
+    if (phase !== 'bar') actions[phase]();
+  });
 }
 
 /**
@@ -195,6 +209,8 @@ export function SelectionBar({
   useEscapeLayer(pending !== null, () =>
     escapeActions[escapeStep({ composer, answer: !!answerAction, picker, menu })](),
   );
+
+  usePhoneBack(pending !== null, phase, escapeActions);
 
   useTabIntoSurface(pending !== null, root);
 

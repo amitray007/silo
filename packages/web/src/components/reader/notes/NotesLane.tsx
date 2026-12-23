@@ -1,12 +1,13 @@
 import { useReducedMotion } from 'motion/react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
+import { layoutMedia, useMediaQuery } from '../../../lib/breakpoints';
 import { frameThrottle } from '../../../lib/frameThrottle';
 import type { HighlightsApi } from '../highlights/useHighlights';
-import { ReaderIcon } from '../ReaderIcon';
 import { hairlinePath } from './hairline';
 import { entryOf, LaneBlock, lostEntry, type NoteEntry } from './LaneBlock';
 import { LaneGroup } from './LaneGroup';
+import { NotesPanel } from './NotesPanel';
 import { LANE, LANE_GAP } from './plan';
 import { groupMax, type Slot, type StackRow, slotsOverlap, stackRows } from './stack';
 import { useColumnShift } from './useColumnShift';
@@ -130,6 +131,8 @@ export function NotesLane({
     onDialHidden,
   });
   const { plan, stacked, overlay } = shift;
+  const phone = useMediaQuery(layoutMedia.phone);
+  const inSheet = phone && overlay;
   const frame = prose.parentElement ?? prose;
   useEffect(() => {
     onOverlay(open && (overlay || Boolean(plan?.overlay)));
@@ -351,7 +354,15 @@ export function NotesLane({
     focusGroupEdge(laneEl, next, event.shiftKey);
   };
 
-  const focusBlock = useCallback((id: string) => lane.focus([id]), [lane.focus]);
+  // A phone sheet covers the article, so it gives way to the passage.
+  const focusBlock = useCallback(
+    (id: string) => {
+      if (!inSheet) return lane.focus([id]);
+      lane.close();
+      api.jump(id);
+    },
+    [inSheet, lane.focus, lane.close, api.jump],
+  );
   const block = (entry: NoteEntry, index: number) => (
     <LaneBlock
       key={entry.id}
@@ -446,27 +457,16 @@ export function NotesLane({
         </>,
         host,
       )}
-      {open &&
-        createPortal(
-          <button
-            type="button"
-            className="silo-lane-close"
-            data-notes-open
-            aria-label="Close notes"
-            title="Close notes (Esc)"
-            onClick={lane.close}
-          >
-            <ReaderIcon name="close" size={16} />
-          </button>,
-          panel,
-        )}
-      {overlay &&
-        createPortal(
-          <aside className="silo-lane-overlay" aria-label="Notes" data-notes-lane>
-            <div className="silo-lane-overlay-body">{everything.map(block)}</div>
-          </aside>,
-          panel,
-        )}
+      <NotesPanel
+        phone={phone}
+        open={open}
+        overlay={overlay}
+        container={panel}
+        focusId={focusId}
+        onClose={lane.close}
+      >
+        {overlay && everything.map(block)}
+      </NotesPanel>
     </>
   );
 }

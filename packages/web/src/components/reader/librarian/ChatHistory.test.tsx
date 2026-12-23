@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useDeleteLibrarianChat } from '../../../api/librarian';
+import { layoutMedia } from '../../../lib/breakpoints';
 import { DockChat } from './DockChat';
 import { forgetChat, useLibrarianPageChat } from './useLibrarianChat';
 
@@ -409,4 +410,23 @@ it('resets the dock selection after deletion on the page', async () => {
   });
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
   await screen.findByText('Fresh answer');
+});
+
+it('is a sheet on phones, where Back cancels a pending delete before it closes', async () => {
+  vi.spyOn(window, 'matchMedia').mockImplementation(
+    (query) =>
+      ({
+        matches: query === layoutMedia.phone,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }) as unknown as MediaQueryList,
+  );
+  setup([stored(1), stored(2)]);
+  await screen.findByText('Question 1');
+  const menu = await openMenu();
+  expect(menu.className).toContain('silo-sheet');
+  fireEvent.click(await within(menu).findByRole('button', { name: 'Delete chat: Chat 2' }));
+  act(() => window.history.back());
+  await waitFor(() => expect(within(menu).queryByText('Delete this chat?')).toBeNull());
+  expect(screen.getByRole('dialog', { name: 'Chat history' })).toBeTruthy();
 });

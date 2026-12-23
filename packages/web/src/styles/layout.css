@@ -2628,3 +2628,19 @@ div.silo-reader-notecard {
     inset: -7px -6px;
   }
 }
+
+/* Phones: View settings is a bottom sheet. */
+@media (max-width: 640px) {
+  .silo-menu-sheet-layer > .silo-sheet.silo-reader-settings {
+    position: relative;
+    inset: auto;
+    width: 100%;
+    padding: 0 var(--s3) calc(var(--s3) + env(safe-area-inset-bottom, 0px));
+  }
+  .silo-sheet.silo-reader-settings .silo-menu-grab {
+    display: block;
+  }
+  .silo-sheet.silo-reader-settings .silo-reader-settings-row {
+    min-height: 48px;
+  }
+}
