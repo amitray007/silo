@@ -10,6 +10,21 @@ import { MenuAction, MenuSurface } from './MenuSurface';
 import { ReaderIcon } from './reader/ReaderIcon';
 import { useSettings } from './SettingsContext';
 
+/** `page` on the view itself; `true` on a view that belongs to the item. */
+function currentMark(path: string, to: string): 'page' | 'true' | undefined {
+  if (path === to) return 'page';
+  const within =
+    to === '/' ? path === '/trash' || path.startsWith('/tags/') : path.startsWith(`${to}/`);
+  return within ? 'true' : undefined;
+}
+
+function scrollPageToTop() {
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  document
+    .querySelector('.silo-content-body')
+    ?.scrollTo({ top: 0, behavior: still ? 'auto' : 'smooth' });
+}
+
 export function MobileBar({ onSearch }: { onSearch: () => void }) {
   const { state: authState, logout } = useAuth();
   const librarianReady = useLibrarianReady();
@@ -25,34 +40,33 @@ export function MobileBar({ onSearch }: { onSearch: () => void }) {
     if (!phone) setOpen(false);
   }, [phone]);
   if (!phone) return null;
+  const destinations = [
+    { to: '/', label: 'Library', icon: 'library' },
+    { to: '/feeds', label: 'Feeds', icon: 'rss' },
+    ...(librarianReady ? [{ to: '/librarian', label: 'Chat', icon: 'librarian' } as const] : []),
+  ] as const;
+  // Tapping the page you are on returns to its top instead of adding a history entry.
+  const goTo = (to: string) => {
+    if (location.pathname === to && !location.search) scrollPageToTop();
+    else navigate(to);
+  };
   return (
     <nav className="silo-mobile-bar" aria-label="Phone navigation">
-      <button
-        type="button"
-        className="silo-mobile-bar-button"
-        aria-label="Library"
-        aria-current={location.pathname === '/' ? 'page' : undefined}
-        onClick={() => {
-          setOpen(false);
-          navigate('/');
-        }}
-      >
-        <ReaderIcon name="library" size={28} />
-      </button>
-      {librarianReady && (
+      {destinations.map(({ to, label, icon }) => (
         <button
+          key={to}
           type="button"
           className="silo-mobile-bar-button"
-          aria-label="Chat"
-          aria-current={location.pathname === '/librarian' ? 'page' : undefined}
+          aria-label={label}
+          aria-current={currentMark(location.pathname, to)}
           onClick={() => {
             setOpen(false);
-            navigate('/librarian');
+            goTo(to);
           }}
         >
-          <ReaderIcon name="librarian" size={28} />
+          <ReaderIcon name={icon} size={28} />
         </button>
-      )}
+      ))}
       <button
         type="button"
         className="silo-mobile-bar-button"
@@ -76,21 +90,7 @@ export function MobileBar({ onSearch }: { onSearch: () => void }) {
       </button>
       <MenuPresence>
         {open && (
-          <MenuSurface
-            label="More"
-            sheet={false}
-            className="silo-mobile-more"
-            onClose={() => setOpen(false)}
-          >
-            <MenuAction
-              icon={<ReaderIcon name="rss" />}
-              onClick={() => {
-                setOpen(false);
-                navigate('/feeds');
-              }}
-            >
-              Feeds
-            </MenuAction>
+          <MenuSurface label="More" onClose={() => setOpen(false)}>
             <MenuAction
               icon={<ReaderIcon name="trash" />}
               onClick={() => {

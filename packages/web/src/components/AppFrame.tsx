@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Outlet, useLocation, useMatch } from 'react-router';
-import { layoutMedia } from '../lib/breakpoints';
+import { layoutMedia, useMediaQuery } from '../lib/breakpoints';
+import { useOverlayHistory } from '../lib/overlayHistory';
 import { useChatViewport } from '../lib/useChatViewport';
 import { useCommandPalette } from '../lib/useCommandPalette';
 import { isTextEntryElement, usePasteCapture } from '../lib/usePasteCapture';
@@ -137,6 +138,8 @@ export function AppFrame() {
     [setQ, openPalette],
   );
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
+  const phone = useMediaQuery(layoutMedia.phone);
+  useOverlayHistory(phone && drawerOpen, closeDrawer);
   const toggleSidebar = useCallback(() => {
     if (!matchMedia(layoutMedia.sidebar).matches) {
       closeDrawer();

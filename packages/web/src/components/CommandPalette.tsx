@@ -20,6 +20,8 @@ import type {
   TrashLinkJson,
   TrashSearchResultJson,
 } from '../api/types';
+import { layoutMedia, useMediaQuery } from '../lib/breakpoints';
+import { useOverlayHistory } from '../lib/overlayHistory';
 import { isPaletteSurfaceOn } from '../lib/paletteSurface';
 import { isHoverCapable } from '../lib/pointer';
 import { deriveDomain, deriveTitleFromUrl } from '../lib/url';
@@ -805,6 +807,8 @@ function CommandPaletteInner({ palette }: { palette: ReturnType<typeof useComman
     palette.debouncedQ,
   );
   const panelRef = useRef<HTMLDivElement>(null);
+  const phone = useMediaQuery(layoutMedia.phone);
+  useOverlayHistory(phone, closePalette);
   const { data: settings } = useSettings();
   const [activeValue, setActiveValue] = usePaletteKeyboardHover(
     results,
@@ -931,7 +935,8 @@ function CommandPaletteInner({ palette }: { palette: ReturnType<typeof useComman
               placeholder={scopePlaceholder(scope, feed.data?.feed.title)}
               autoCapitalize="off"
               spellCheck={false}
-              enterKeyHint="go"
+              enterKeyHint="search"
+              inputMode="search"
             />
             <SearchSpinner pending={isSearching} query={palette.debouncedQ} />
             <kbd className="silo-palette-esc">esc</kbd>

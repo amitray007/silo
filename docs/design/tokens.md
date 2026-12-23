@@ -137,3 +137,8 @@ Tertiary text (`--fnt`) departs from the shiori table on purpose. Shiori uses ne
 Danger text (`--warn`) is Tailwind red 700 in light and red 400 in dark, so labels such as "Move to trash" clear 4.5:1 on every fill they sit on (red 500 measured 3.3-4.0:1). Buttons with white text on red use `--danger-fill`: red 700 in light (6.42:1) and red 600 in dark (4.77:1).
 
 The two icon-button radii are intended, not drift. The list `+` and the row action buttons use 8px. The reader toolbar buttons and the sidebar collapse button use 6px, as `shiori-match.md` lists them ("radius 6 or 8 as listed").
+
+## Phone sheets
+
+At 640px and below, menus and dialogs are bottom sheets: 20px top radius (`PhoneSheet`), a 36 x 4px
+grab handle in `--line-2`, the `--scrim` backdrop with `--scrim-blur`, and rows at least 48px tall.

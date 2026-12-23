@@ -2523,3 +2523,67 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Phone search fills the visible screen; layer position comes from phone.css. */
+@media (max-width: 640px) {
+  .silo-palette-layer {
+    padding: 0;
+  }
+  .silo-palette {
+    width: 100%;
+    height: 100%;
+    border-radius: 0;
+    box-shadow: none;
+    animation: none;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) 0
+      env(safe-area-inset-left, 0px);
+  }
+  .silo-palette > [cmdk-root] {
+    flex: 1;
+  }
+  .silo-palette-input {
+    min-height: 56px;
+  }
+  .silo-palette [cmdk-list] {
+    flex: 1;
+    max-height: none;
+    padding-bottom: calc(var(--s2) + env(safe-area-inset-bottom, 0px));
+  }
+  .silo-palette .silo-palette-row {
+    height: auto;
+    min-height: 48px;
+  }
+  .silo-palette .silo-palette-row:active {
+    background: var(--menu-highlight);
+  }
+  .silo-palette-cancel {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .silo-palette-filter button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  /* The bottom bar ends 72px above the safe area. */
+  .silo-toast {
+    bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+  }
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .silo-modal-header .silo-settings-close,
+  .silo-toast button,
+  .silo-modal-footer > button,
+  .silo-login-card :is(button, input) {
+    min-height: 44px;
+  }
+  .silo-modal-header .silo-settings-close,
+  .silo-toast button {
+    min-width: 44px;
+  }
+}
+@media (max-width: 640px) {
+  .silo-login {
+    padding: max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px))
+      max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+  }
+}

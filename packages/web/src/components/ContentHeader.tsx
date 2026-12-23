@@ -68,7 +68,10 @@ function CollectionTitle({ title }: { title: string }) {
       </h1>
       <MenuPresence>
         {open && (
-          <MenuSurface sheet={false} onClose={() => setOpen(false)}>
+          <MenuSurface
+            {...(phone && { label: 'Collections', className: 'silo-collection-sheet' })}
+            onClose={() => setOpen(false)}
+          >
             {names.map((name) => (
               <MenuAction
                 key={name}

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useAddTag, useCreateTag, useRemoveTag, useTags } from '../api/hooks';
 import type { LinkJson } from '../api/types';
+import { layoutMedia, useMediaQuery } from '../lib/breakpoints';
 import { buildTagOptions } from '../lib/tagOptions';
 import { MenuSurface } from './MenuSurface';
 
@@ -139,10 +140,12 @@ export function TagPicker({
 }) {
   const [query, setQuery] = useState('');
   const id = useId();
+  const phone = useMediaQuery(layoutMedia.phone);
   return (
     <MenuSurface
       className={`silo-tag-picker ${className ?? ''}`}
-      link={link}
+      // On a phone the picker is its own sheet and is titled for what it edits.
+      {...(phone ? { label: 'Tags' } : { link })}
       onClose={onClose}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useEditLink, useTrashLink } from '../api/hooks';
 import type { LinkJson } from '../api/types';
+import { layoutMedia, useMediaQuery } from '../lib/breakpoints';
 import { deriveDomain } from '../lib/url';
 import { Chip } from './Chip';
 import { ModalHeader, ModalShell } from './ModalShell';
@@ -16,6 +17,7 @@ export function EditModal({
   focus?: 'title' | 'note' | 'tags';
 }) {
   const { closeEdit } = useRowMenu();
+  const phone = useMediaQuery(layoutMedia.phone);
   const [title, setTitle] = useState(link.title ?? '');
   const [description, setDescription] = useState(link.description ?? '');
   const [note, setNote] = useState(link.notes ?? '');
@@ -54,6 +56,25 @@ export function EditModal({
       onError: () => setError("Couldn't save this link. Try again."),
     });
   };
+  // On a phone this sits at the end of the fields, clear of Cancel and Save.
+  const trashButton = (
+    <button
+      type="button"
+      className="silo-edit-footer-btn silo-quiet-danger"
+      disabled={busy}
+      onClick={() => {
+        trash.mutate(link.id, {
+          onSuccess: () => {
+            closeEdit();
+          },
+          onError: () => setError("Couldn't move this link to trash. Try again."),
+        });
+      }}
+    >
+      <ReaderIcon name="trash" />
+      Move to trash
+    </button>
+  );
   return (
     <ModalShell
       width={448}
@@ -140,24 +161,10 @@ export function EditModal({
           />
         </div>
         {error && <div role="alert">{error}</div>}
+        {phone && trashButton}
       </div>
       <div className="silo-modal-footer">
-        <button
-          type="button"
-          className="silo-edit-footer-btn silo-quiet-danger"
-          disabled={busy}
-          onClick={() => {
-            trash.mutate(link.id, {
-              onSuccess: () => {
-                closeEdit();
-              },
-              onError: () => setError("Couldn't move this link to trash. Try again."),
-            });
-          }}
-        >
-          <ReaderIcon name="trash" />
-          Move to trash
-        </button>
+        {!phone && trashButton}
         <span className="silo-footer-spacer" />
         <button type="button" className="silo-edit-footer-btn" disabled={busy} onClick={closeEdit}>
           Cancel
