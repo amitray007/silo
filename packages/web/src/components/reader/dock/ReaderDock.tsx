@@ -610,6 +610,7 @@ function DockSurface({
               role="dialog"
               label={openTool.label}
               sheet={false}
+              dragToClose
               onClose={() => setOpenId(null)}
             >
               <header className="silo-sheet-head">
