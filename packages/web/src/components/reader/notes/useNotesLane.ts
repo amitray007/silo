@@ -149,7 +149,7 @@ export function useNotesLane(api: HighlightsApi) {
         const rect = target.range.getBoundingClientRect();
         if (rect.bottom < 0 || rect.top > window.innerHeight) jump(id);
       }
-      setOpenNote(id);
+      setOpenNote(id, true);
     },
     [api.resolved, jump, setOpenNote],
   );

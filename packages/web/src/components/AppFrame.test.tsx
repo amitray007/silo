@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '../auth/AuthContext';
+import { layoutMedia } from '../lib/breakpoints';
 import { SettingsView } from '../routes/SettingsView';
 import { makeLink } from '../test/fixtures';
 import { ThemeProvider } from '../theme/ThemeProvider';
@@ -287,6 +288,20 @@ describe('AppFrame', () => {
 
     const drawer = screen.getByLabelText('Sidebar');
     expect(document.activeElement).toBe(drawer);
+  });
+
+  it('closes the phone drawer on Back', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === layoutMedia.phone,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    renderAppFrame();
+    fireEvent.click(screen.getByRole('button', { name: /open menu/i }));
+    const drawer = screen.getByLabelText('Sidebar');
+    expect(drawer.getAttribute('data-open')).toBe('true');
+    act(() => window.history.back());
+    await waitFor(() => expect(drawer.getAttribute('data-open')).toBe('false'));
   });
 
   it('closes the drawer on Escape and returns focus to the ☰ button', () => {

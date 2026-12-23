@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { layoutMedia } from '../lib/breakpoints';
 
 const EDGE = 8;
 const GAP = 4;
@@ -7,23 +8,27 @@ const GAP = 4;
 /**
  * Menus escape the list's scroll clipping; the list still owns their state. `end` (default) lines
  * the menu's right edge up with the anchor's; `start` lines up the left edge and opens on the side
- * of the anchor with more room.
+ * of the anchor with more room. On phones a sheet child places itself, so the wrapper steps aside;
+ * a child that stays a popover passes `sheet={false}`.
  */
 export function RowPopover({
   anchor,
   align = 'end',
   children,
   onDismiss,
+  sheet = true,
 }: {
   anchor: HTMLElement | null;
   align?: 'start' | 'end';
   children: ReactNode;
   onDismiss: () => void;
+  sheet?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{ left: number; top: number }>();
+  const inline = !anchor || (sheet && matchMedia(layoutMedia.phone).matches);
   useLayoutEffect(() => {
-    if (!anchor) return;
+    if (!anchor || inline) return;
     const place = () => {
       const row = anchor.getBoundingClientRect();
       const box = ref.current?.getBoundingClientRect();
@@ -44,9 +49,9 @@ export function RowPopover({
     const observer = new ResizeObserver(place);
     if (ref.current) observer.observe(ref.current);
     return () => observer.disconnect();
-  }, [anchor, align]);
+  }, [anchor, align, inline]);
   useEffect(() => {
-    if (!anchor) return;
+    if (inline) return;
     const onScroll = (event: Event) => {
       if (!(event.target instanceof Node && ref.current?.contains(event.target))) onDismiss();
     };
@@ -56,8 +61,8 @@ export function RowPopover({
       window.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('resize', onDismiss);
     };
-  }, [anchor, onDismiss]);
-  if (!anchor) return children;
+  }, [inline, onDismiss]);
+  if (inline) return children;
   return createPortal(
     <div
       className="silo-row-menu-portal"

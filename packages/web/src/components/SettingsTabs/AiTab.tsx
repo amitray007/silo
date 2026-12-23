@@ -140,7 +140,7 @@ function KeyForm({
       <label htmlFor={inputId} style={rowLabel}>
         {AI_PROVIDER_NAMES[kind]} API key
       </label>
-      <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+      <div className="silo-ai-key-row">
         <input
           id={inputId}
           ref={inputRef}
@@ -155,7 +155,7 @@ function KeyForm({
           aria-invalid={errorText ? true : undefined}
           aria-describedby={errorText ? errorId : undefined}
           className="silo-field"
-          style={{ ...settingsField, flex: 1, minWidth: 0 }}
+          style={settingsField}
         />
         <button
           type="submit"
@@ -390,7 +390,6 @@ function ProviderRow({
                     className="silo-row-menu silo-ai-provider-menu"
                     label={`More actions for ${name}`}
                     onClose={closeMenu}
-                    sheet={false}
                   >
                     <MenuAction
                       icon={<ReaderIcon name="edit" />}

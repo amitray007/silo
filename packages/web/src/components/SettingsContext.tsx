@@ -29,6 +29,9 @@ interface SettingsContextValue {
   openSettings: (tab?: SettingsTab) => void;
   closeSettings: () => void;
   setTab: (tab: SettingsTab) => void;
+  /** On phones Settings is two levels: the section list, or one section. */
+  inSection: boolean;
+  showList: () => void;
   pluginFocus: string | null;
   focusPlugin: (name: string) => void;
   clearPluginFocus: () => void;
@@ -39,16 +42,20 @@ const SettingsContext = createContext<SettingsContextValue | null>(null);
 export function SettingsProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [tab, selectTab] = useState<SettingsTab>('plugins');
+  const [inSection, setInSection] = useState(false);
+  const showList = useCallback(() => setInSection(false), []);
   const [pluginFocus, setPluginFocus] = useState<string | null>(null);
   const clearPluginFocus = useCallback(() => setPluginFocus(null), []);
   const setTab = useCallback((next: SettingsTab) => {
     setPluginFocus(null);
     selectTab(next);
+    setInSection(true);
   }, []);
   const focusPlugin = useCallback((name: string) => {
     document.getElementById('settings-tab-plugins')?.focus();
     setPluginFocus(name);
     selectTab('plugins');
+    setInSection(true);
   }, []);
   const location = useLocation();
   const navigate = useNavigate();
@@ -56,6 +63,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const openSettings = useCallback((next?: SettingsTab) => {
     setOpen(true);
     setPluginFocus(null);
+    setInSection(Boolean(next));
     if (next) selectTab(next);
   }, []);
   const closeSettings = useCallback(() => {
@@ -91,11 +99,24 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       openSettings,
       closeSettings,
       setTab,
+      inSection,
+      showList,
       pluginFocus,
       focusPlugin,
       clearPluginFocus,
     }),
-    [open, tab, openSettings, closeSettings, setTab, pluginFocus, focusPlugin, clearPluginFocus],
+    [
+      open,
+      tab,
+      openSettings,
+      closeSettings,
+      setTab,
+      inSection,
+      showList,
+      pluginFocus,
+      focusPlugin,
+      clearPluginFocus,
+    ],
   );
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;
 }

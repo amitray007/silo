@@ -142,19 +142,7 @@ function CreateTokenForm() {
             background: 'var(--bg2)',
           }}
         >
-          <code
-            style={{
-              flex: 1,
-              minWidth: 0,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-              fontSize: 'var(--text-sm)',
-              color: 'var(--ink)',
-            }}
-          >
-            {created.token}
-          </code>
+          <code className="silo-copy-code">{created.token}</code>
           <button
             type="button"
             className="silo-settings-btn"

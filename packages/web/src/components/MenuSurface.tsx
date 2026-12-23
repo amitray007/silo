@@ -1,11 +1,12 @@
 import { type ReactNode, useEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
 import type { LinkJson } from '../api/types';
 import { layoutMedia } from '../lib/breakpoints';
 import { deriveDomain, deriveTitleFromUrl } from '../lib/url';
 import { useEscapeLayer } from '../lib/useEscapeLayer';
+import { useSheetDrag } from '../lib/useSheetDrag';
 import { Chip } from './Chip';
 import { useMenuClosing } from './MenuPresence';
+import { PhoneSheet } from './PhoneSheet';
 
 export function LinkIdentity({ link }: { link: LinkJson }) {
   const domain = deriveDomain(link.url);
@@ -25,7 +26,7 @@ function moveMenuFocus(event: React.KeyboardEvent<HTMLElement>) {
   if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
   const rows = Array.from(
     event.currentTarget.querySelectorAll<HTMLElement>(
-      'button:not(:disabled), a[href], [data-menu-readonly]',
+      'button:not(:disabled):not(.silo-sheet-close), a[href], [data-menu-readonly]',
     ),
   );
   if (!rows.length) return;
@@ -61,18 +62,6 @@ function refreshShortcut(event: React.KeyboardEvent<HTMLElement>): void {
   refresh.click();
 }
 
-function trapMenuTab(event: React.KeyboardEvent<HTMLElement>) {
-  if (event.key !== 'Tab') return;
-  const controls = Array.from(
-    event.currentTarget.querySelectorAll<HTMLElement>('input, button:not(:disabled), a[href]'),
-  );
-  const next = event.shiftKey ? controls.at(-1) : controls[0];
-  if (document.activeElement === (event.shiftKey ? controls[0] : controls.at(-1))) {
-    event.preventDefault();
-    next?.focus({ preventScroll: true });
-  }
-}
-
 export function MenuSurface({
   children,
   className = '',
@@ -81,11 +70,14 @@ export function MenuSurface({
   onMouseEnter,
   onMouseLeave,
   sheet = true,
+  dragToClose = false,
   role = 'menu',
   label = 'Link actions',
 }: {
   children: ReactNode;
   sheet?: boolean;
+  /** A surface that stays in place on phones can still be dragged down to close. */
+  dragToClose?: boolean;
   role?: 'menu' | 'dialog';
   label?: string;
   className?: string;
@@ -100,9 +92,14 @@ export function MenuSurface({
   const triggerRef = useRef<Element | null>(null);
   close.current = onClose;
   // Escape closes the newest layer first, in the order the shared stack keeps (notes lane,
-  // popovers, dialogs and menus alike).
-  useEscapeLayer(!closing, () => close.current());
+  // popovers, dialogs and menus alike). A phone sheet brings its own layer and focus handling.
   const phone = sheet && matchMedia(layoutMedia.phone).matches;
+  useEscapeLayer(!closing && !phone, () => close.current());
+  useSheetDrag(ref, {
+    enabled: dragToClose && !closing && matchMedia(layoutMedia.phone).matches,
+    onClose,
+  });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: setup belongs to the opening; a rerun would steal focus.
   useEffect(() => {
     const trigger = document.activeElement;
     triggerRef.current = trigger;
@@ -110,10 +107,11 @@ export function MenuSurface({
     const boundary = panel?.parentElement?.classList.contains('silo-menu-presence')
       ? panel.parentElement.parentElement
       : panel?.parentElement;
-    (
-      panel?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]') ??
-      panel?.querySelector<HTMLElement>('input, button:not(:disabled), a[href]')
-    )?.focus({ preventScroll: true });
+    if (!phone)
+      (
+        panel?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]') ??
+        panel?.querySelector<HTMLElement>('input, button:not(:disabled), a[href]')
+      )?.focus({ preventScroll: true });
     const pointer = (event: MouseEvent) => {
       if (
         !(event.target instanceof Element && event.target.closest('[data-reader-menu]')) &&
@@ -126,6 +124,7 @@ export function MenuSurface({
     return () => {
       document.removeEventListener('mousedown', pointer);
       if (
+        !phone &&
         trigger instanceof HTMLElement &&
         trigger.isConnected &&
         (!document.activeElement ||
@@ -135,7 +134,25 @@ export function MenuSurface({
         trigger.focus({ preventScroll: true });
     };
   }, []);
-  const panel = (
+  if (phone)
+    return (
+      <PhoneSheet
+        label={label}
+        heading={link && <LinkIdentity link={link} />}
+        role={role}
+        className={className}
+        panelRef={ref}
+        closing={closing}
+        onClose={onClose}
+        onKeyDown={(event) => {
+          refreshShortcut(event);
+          moveMenuFocus(event);
+        }}
+      >
+        {children}
+      </PhoneSheet>
+    );
+  return (
     // biome-ignore lint/a11y/useAriaPropsSupportedByRole: both supported roles, menu and dialog, accept an accessible label.
     <div
       className={`silo-popover silo-menu-surface ${className}`}
@@ -158,13 +175,12 @@ export function MenuSurface({
           event.stopPropagation();
           onClose();
         }
-        if (!phone && role === 'menu' && event.key === 'Tab') {
+        if (role === 'menu' && event.key === 'Tab') {
           event.preventDefault();
           onClose();
           if (triggerRef.current instanceof HTMLElement)
             triggerRef.current.focus({ preventScroll: true });
         }
-        if (phone) trapMenuTab(event);
       }}
     >
       <div className="silo-menu-grab" />
@@ -172,20 +188,6 @@ export function MenuSurface({
       {children}
     </div>
   );
-  return phone
-    ? createPortal(
-        <div className="silo-menu-sheet-layer">
-          <button
-            type="button"
-            className="silo-menu-scrim"
-            aria-label="Close menu"
-            onClick={onClose}
-          />
-          {panel}
-        </div>,
-        document.body,
-      )
-    : panel;
 }
 
 export function MenuAction({

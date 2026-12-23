@@ -238,21 +238,21 @@
   }
 }
 
-/* Touch: controls reach 40px (docs/rules/web-react.md). */
+/* Touch: controls reach 44px (docs/rules/web-react.md). */
 @media (max-width: 640px), (pointer: coarse) {
   .silo-listen-step {
-    min-width: 40px;
-    height: 40px;
+    min-width: 44px;
+    height: 44px;
   }
   .silo-listen-play {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
   }
   .silo-listen-text {
-    min-height: 40px;
+    min-height: 44px;
   }
   .silo-settings-select-trigger {
-    min-height: 40px;
+    min-height: 44px;
   }
 }
 
@@ -281,6 +281,16 @@
   }
 }
 
+/* Seven tools or the player's 44px targets fit 320px only without the gaps between them. */
+@media (max-width: 359px) {
+  .silo-reader-dock-pill[data-mode="tools"],
+  .silo-reader-dock-pill[data-mode="player"] {
+    gap: 0;
+    max-width: calc(100% - 8px);
+    padding-inline: 2px;
+  }
+}
+
 /* The same icons-only pill when the Librarian is off: five labelled tools overlap at 430px. */
 @media (max-width: 430px) {
   .silo-reader-dock-pill[data-mode="tools"][data-ask="false"] {
@@ -297,5 +307,10 @@
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
+  }
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .silo-listen-text {
+    min-width: 44px;
   }
 }

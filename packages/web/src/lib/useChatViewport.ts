@@ -1,14 +1,15 @@
-import { type RefObject, useEffect } from 'react';
+import { useEffect } from 'react';
 import { layoutMedia } from './breakpoints';
 
 /** Software keyboards are far taller; a smaller gap is a scrollbar or browser chrome. */
 const KEYBOARD_MIN_PX = 100;
 
-export function useChatViewport(frame: RefObject<HTMLElement | null>) {
+/** Set on the root element, so overlays portaled to the body inherit the variables. */
+export function useChatViewport() {
   useEffect(() => {
-    const node = frame.current;
+    const node = document.documentElement;
     const viewport = window.visualViewport;
-    if (!node || !viewport) return;
+    if (!viewport) return;
     const update = () => {
       const keyboardOpen =
         matchMedia(layoutMedia.fullWindowReader).matches &&
@@ -33,5 +34,5 @@ export function useChatViewport(frame: RefObject<HTMLElement | null>) {
       node.style.removeProperty('--silo-chat-viewport-height');
       node.style.removeProperty('--silo-chat-viewport-top');
     };
-  }, [frame]);
+  }, []);
 }

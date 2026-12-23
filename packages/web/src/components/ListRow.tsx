@@ -1,5 +1,6 @@
 import { type ReactNode, type SyntheticEvent, useRef, useState } from 'react';
 import type { LinkJson } from '../api/types';
+import { layoutMedia } from '../lib/breakpoints';
 import { isFeedPost } from '../lib/isFeedPost';
 import { relativeTimeFromNow } from '../lib/relativeTime';
 import { deriveDomain, deriveTitleFromUrl } from '../lib/url';
@@ -90,6 +91,9 @@ export function ListRow({
         }}
         onContextMenu={(event) => {
           event.preventDefault();
+          // A long press focuses nothing, and the closing sheet returns focus here.
+          if (matchMedia(layoutMedia.phone).matches)
+            event.currentTarget.focus({ preventScroll: true });
           onMenu?.();
           toggleMenu();
         }}

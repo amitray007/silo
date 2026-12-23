@@ -1,11 +1,12 @@
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
+import { layoutMedia } from '../lib/breakpoints';
 
 const ClosingContext = createContext(false);
 export function useMenuClosing() {
   return useContext(ClosingContext);
 }
 
-/** Retain closing menus for their 100ms fade, with interaction disabled immediately. */
+/** Retain closing menus for their exit (100ms fade, 200ms phone sheet slide), with interaction disabled immediately. */
 export function MenuPresence({ children }: { children: ReactNode }) {
   const present = Boolean(children);
   const previous = useRef(children);
@@ -14,7 +15,8 @@ export function MenuPresence({ children }: { children: ReactNode }) {
   if (present && !mounted) setMounted(true);
   useEffect(() => {
     if (present) return;
-    const timer = setTimeout(() => setMounted(false), 100);
+    const exit = matchMedia(layoutMedia.phone).matches ? 200 : 100;
+    const timer = setTimeout(() => setMounted(false), exit);
     return () => clearTimeout(timer);
   }, [present]);
   if (!present && !mounted) return null;

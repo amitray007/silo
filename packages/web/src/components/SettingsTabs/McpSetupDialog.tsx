@@ -54,16 +54,6 @@ const copyRow: CSSProperties = {
   background: 'var(--bg2)',
 };
 
-const copyRowCode: CSSProperties = {
-  flex: 1,
-  minWidth: 0,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-  fontSize: 'var(--text-sm)',
-  color: 'var(--ink)',
-};
-
 const fieldBlock: CSSProperties = { marginBottom: 16 };
 
 /** A section heading above a group of fields — signals "these belong together". */
@@ -117,7 +107,7 @@ function CopyField({ label, value, loading }: { label: string; value: string; lo
     <div style={fieldBlock}>
       <div style={fieldLabel}>{label}</div>
       <div style={copyRow}>
-        {loading ? <Skeleton height={20} /> : <code style={copyRowCode}>{value}</code>}
+        {loading ? <Skeleton height={20} /> : <code className="silo-copy-code">{value}</code>}
         <button
           type="button"
           className="silo-settings-btn"
@@ -171,8 +161,8 @@ export function McpSetupDialog({ onClose }: { onClose: () => void }) {
       <ModalHeader title="Connect over MCP" onClose={onClose} />
       <div className="silo-modal-body silo-mcp-body">
         <div style={{ ...rowDesc, marginBottom: 18 }}>
-          Replace <code style={copyRowCode}>&lt;YOUR_SILO_API_TOKEN&gt;</code> with a token from
-          Access tokens.
+          Replace <code className="silo-copy-code">&lt;YOUR_SILO_API_TOKEN&gt;</code> with a token
+          from Access tokens.
         </div>
         <div style={{ ...groupNote, marginBottom: 20 }}>
           Claude and ChatGPT: add silo as a custom connector with only the URL. They sign in with
@@ -188,10 +178,10 @@ export function McpSetupDialog({ onClose }: { onClose: () => void }) {
           <div style={connectionGroup}>
             <div style={fieldLabel}>MCP URL not configured</div>
             <div style={{ ...groupNote, marginTop: 6 }}>
-              Set <code style={copyRowCode}>SILO_PUBLIC_MCP_URL</code> on the api and mcp containers
-              to your MCP endpoint (a single-level host, e.g.{' '}
-              <code style={copyRowCode}>https://mcp-silo.your-domain/mcp</code>) and redeploy. See{' '}
-              <code style={copyRowCode}>docs/deploy.md</code>.
+              Set <code className="silo-copy-code">SILO_PUBLIC_MCP_URL</code> on the api and mcp
+              containers to your MCP endpoint (a single-level host, e.g.{' '}
+              <code className="silo-copy-code">https://mcp-silo.your-domain/mcp</code>) and
+              redeploy. See <code className="silo-copy-code">docs/deploy.md</code>.
             </div>
           </div>
         ) : (
@@ -206,7 +196,7 @@ export function McpSetupDialog({ onClose }: { onClose: () => void }) {
               <div style={fieldBlock}>
                 <div style={fieldLabel}>Transport</div>
                 <div style={copyRow}>
-                  <code style={copyRowCode}>Streamable HTTP</code>
+                  <code className="silo-copy-code">Streamable HTTP</code>
                 </div>
               </div>
               <div style={{ marginBottom: 14 }}>

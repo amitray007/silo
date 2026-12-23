@@ -1,13 +1,11 @@
 import { act, fireEvent, render } from '@testing-library/react';
-import { useRef } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useChatViewport } from './useChatViewport';
 
 function Frame() {
-  const frame = useRef<HTMLDivElement>(null);
-  useChatViewport(frame);
+  useChatViewport();
   return (
-    <div ref={frame}>
+    <div>
       <div className="silo-chat">
         <textarea aria-label="Chat" />
       </div>
@@ -28,7 +26,7 @@ it('tracks the viewport through blur and non-chat focus, and clears it on keyboa
   Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport });
   window.matchMedia = vi.fn().mockReturnValue({ matches: true });
   const view = render(<Frame />);
-  const frame = view.container.firstElementChild as HTMLElement;
+  const frame = document.documentElement;
   const field = view.getByLabelText('Chat');
   act(() => field.focus());
   expect(frame.style.getPropertyValue('--silo-chat-viewport-height')).toBe('470px');
@@ -61,7 +59,7 @@ it('leaves the layout alone for pinch zoom, desktop and missing viewport API', (
   Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport });
   window.matchMedia = vi.fn().mockReturnValue({ matches: true });
   const view = render(<Frame />);
-  const frame = view.container.firstElementChild as HTMLElement;
+  const frame = document.documentElement;
   act(() => view.getByLabelText('Chat').focus());
   expect(frame.style.getPropertyValue('--silo-chat-viewport-height')).toBe('');
   viewport.scale = 1;
@@ -72,5 +70,5 @@ it('leaves the layout alone for pinch zoom, desktop and missing viewport API', (
   Object.defineProperty(window, 'visualViewport', { configurable: true, value: null });
   const withoutApi = render(<Frame />);
   act(() => withoutApi.getByLabelText('Chat').focus());
-  expect((withoutApi.container.firstElementChild as HTMLElement).style.cssText).toBe('');
+  expect(withoutApi.baseElement.ownerDocument.documentElement.style.cssText).toBe('');
 });

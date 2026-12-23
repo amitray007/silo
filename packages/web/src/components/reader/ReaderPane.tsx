@@ -1,4 +1,5 @@
 import { type ReactNode, type RefObject, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router';
 import type { LinkJson } from '../../api/types';
 import { layoutMedia, useMediaQuery } from '../../lib/breakpoints';
 import { purgeCountdownDays } from '../../lib/buckets';
@@ -108,6 +109,43 @@ function ReaderActions({
   );
 }
 
+/** Save and Archive, for a reader head too narrow to show them as buttons. */
+function FeedPostMenuActions({
+  actions,
+  link,
+  close,
+}: {
+  actions: Actions;
+  link: LinkJson;
+  close: () => void;
+}) {
+  const navigate = useNavigate();
+  const run = (action: () => void) => () => {
+    close();
+    action();
+  };
+  const { savedLinkId } = link;
+  return (
+    <>
+      <MenuAction
+        icon={<ReaderIcon name={savedLinkId ? 'bookmarkFilled' : 'bookmark'} />}
+        disabled={!savedLinkId && actions.busy}
+        onClick={run(savedLinkId ? () => navigate(`/?link=${savedLinkId}`) : actions.save)}
+      >
+        {savedLinkId ? 'Open saved' : 'Save to Home'}
+      </MenuAction>
+      <MenuAction
+        icon={<ReaderIcon name={link.archivedAt ? 'unarchive' : 'archive'} />}
+        disabled={actions.busy}
+        onClick={run(actions.archive)}
+      >
+        {link.archivedAt ? 'Unarchive' : 'Archive'}
+      </MenuAction>
+      <div className="silo-menu-separator" />
+    </>
+  );
+}
+
 function ReaderMore({
   actions,
   disabled,
@@ -116,7 +154,9 @@ function ReaderMore({
   original,
   open,
   setOpen,
+  feedInMenu,
 }: {
+  feedInMenu: boolean;
   actions: Actions;
   disabled: boolean;
   trashed: boolean;
@@ -141,6 +181,9 @@ function ReaderMore({
       <MenuPresence>
         {open && (
           <MenuSurface className="silo-reader-more-menu" link={link} onClose={() => setOpen(false)}>
+            {feedInMenu && link && (
+              <FeedPostMenuActions actions={actions} link={link} close={() => setOpen(false)} />
+            )}
             {!trashed && !actions.feedPost && (
               <MenuAction
                 icon={<ReaderIcon name="edit" />}
@@ -364,8 +407,12 @@ function panelSemantics(id: string, tab: string, selected: boolean) {
   return selected ? { role: 'tabpanel', 'aria-labelledby': `${id}-${tab}` } : {};
 }
 
-function showReaderActions(phone: boolean, link: LinkJson | undefined): boolean {
-  return !phone || isFeedPost(link);
+/** Which actions the head shows as buttons; a narrow one moves a feed post's into More. */
+function useHeadActions(phone: boolean, link: LinkJson | undefined) {
+  const narrow = useMediaQuery(layoutMedia.narrowReaderHead);
+  const feedPost = isFeedPost(link);
+  const feedInMenu = narrow && feedPost;
+  return { feedInMenu, showActions: (!phone || feedPost) && !feedInMenu };
 }
 
 function EmptyReader({ message, trashed }: { message: string | undefined; trashed: boolean }) {
@@ -424,7 +471,7 @@ function ReaderPaneContent({
   emptyMessage?: string | undefined;
 }) {
   const phone = useMediaQuery(layoutMedia.phone);
-  const showActions = showReaderActions(phone, link);
+  const { showActions, feedInMenu } = useHeadActions(phone, link);
   const fullWindow = useMediaQuery(layoutMedia.fullWindowReader);
   const original = useOriginal(link, tab === 'original');
   const {
@@ -579,6 +626,7 @@ function ReaderPaneContent({
               )}
               <ReaderMore
                 key={selectedId}
+                feedInMenu={feedInMenu}
                 actions={actions}
                 disabled={!link}
                 trashed={trashed}

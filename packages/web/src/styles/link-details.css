@@ -563,41 +563,6 @@
   z-index: 38;
 }
 @media (max-width: 640px) {
-  .silo-menu-sheet-layer {
-    position: fixed;
-    inset: 0;
-    z-index: 65;
-    display: flex;
-    align-items: flex-end;
-  }
-  .silo-menu-scrim {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    border: 0;
-    background: var(--scrim);
-    backdrop-filter: var(--scrim-blur);
-    -webkit-backdrop-filter: var(--scrim-blur);
-  }
-  .silo-menu-sheet-layer > .silo-menu-surface {
-    position: relative;
-    inset: auto;
-    width: 100%;
-    max-height: 85dvh;
-    overflow: auto;
-    border-radius: 20px 20px 0 0;
-    padding: 8px 8px calc(22px + env(safe-area-inset-bottom, 0px));
-    animation: siloSheetIn 0.24s var(--ease-drawer);
-  }
-  .silo-menu-grab {
-    display: block;
-    width: 36px;
-    height: 4px;
-    border-radius: 4px;
-    background: var(--line-2);
-    margin: 2px auto 8px;
-  }
   .silo-menu-heading {
     padding: 4px 12px 10px;
   }
@@ -634,7 +599,6 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .silo-menu-sheet-layer > .silo-menu-surface,
   .silo-menu-item {
     animation: none;
     transition: none;
@@ -843,18 +807,21 @@ button.silo-note-text {
 @media (max-width: 640px) {
   .silo-meta-tag,
   .silo-meta-add {
-    min-height: 40px;
+    min-height: 44px;
   }
-  .silo-meta-tag button {
-    width: 40px;
-    height: 40px;
-    opacity: 1;
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .silo-meta-tag,
+  .silo-meta-add,
+  button.silo-note-text {
+    min-height: 44px;
   }
   .silo-meta-tag a {
-    min-height: 40px;
-  }
-  button.silo-note-text {
-    min-height: 40px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
   }
 }
 
@@ -1090,17 +1057,12 @@ button.silo-note-text {
   }
 }
 
-/* Touch: the remove control is 32px wide, with 4px more of hit area past the chip, so 40px in all. */
+/* Touch: the remove control is a full 44px; the chip clips anything drawn past it. */
 @media not ((hover: hover) and (pointer: fine)) {
   .silo-meta-tag button {
-    position: relative;
-    width: 32px;
+    width: 44px;
+    height: 44px;
     margin-left: 0;
-  }
-  .silo-meta-tag button::before {
-    content: "";
-    position: absolute;
-    inset: 0 -4px;
   }
 }
 /* No keyboard on a touch screen: the menu shows no shortcut hints and no pre-picked row. */
@@ -1110,5 +1072,40 @@ button.silo-note-text {
   }
   .silo-menu-item:is(:focus, .is-current, [aria-current="true"]):not(:focus-visible):not(:active) {
     background: none;
+  }
+}
+
+/* Phone edit link: fields in flow, so suggestions never cover Save. */
+@media (max-width: 640px) {
+  .silo-modal-panel .silo-tag-suggestions {
+    position: static;
+    width: 100%;
+  }
+  .silo-edit-fields .silo-quiet-danger {
+    width: 100%;
+    min-height: 48px;
+    white-space: nowrap;
+  }
+  .silo-tag-picker.silo-sheet {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .silo-tag-picker.silo-sheet > [role="listbox"] {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .silo-url-card .silo-reader-iconbtn,
+  .silo-tag-token button {
+    width: 44px;
+    height: 44px;
+  }
+  .silo-edit-fields input.silo-field,
+  .silo-tag-search input,
+  .silo-tag-token-group input {
+    min-height: 44px;
   }
 }

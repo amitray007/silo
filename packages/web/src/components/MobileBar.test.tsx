@@ -16,7 +16,7 @@ function Probe() {
   return <output>{open ? 'Settings open' : location.pathname}</output>;
 }
 
-function setup(phone = true) {
+function setup(phone = true, path = '/') {
   const media = window.matchMedia;
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...media(query),
@@ -27,7 +27,7 @@ function setup(phone = true) {
   render(
     <QueryClientProvider client={new QueryClient()}>
       <ThemeProvider>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={[path]}>
           <AuthProvider>
             <SettingsProvider>
               <MobileBar onSearch={onSearch} />
@@ -49,11 +49,12 @@ afterEach(() => {
 });
 
 describe('phone bottom bar', () => {
-  it('renders three named items and opens Search', () => {
+  it('renders four named items and opens Search', () => {
     const onSearch = setup();
     const bar = within(screen.getByRole('navigation', { name: 'Phone navigation' }));
     expect(bar.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual([
       'Library',
+      'Feeds',
       'Search',
       'More',
     ]);
@@ -83,6 +84,28 @@ describe('phone bottom bar', () => {
   });
 });
 
+describe('current item', () => {
+  it.each([
+    ['/', 'Library', 'page'],
+    ['/trash', 'Library', 'true'],
+    ['/tags/design', 'Library', 'true'],
+    ['/feeds/abc', 'Feeds', 'true'],
+  ])('marks %s on %s', (path, name, mark) => {
+    setup(true, path);
+    expect(screen.getByRole('button', { name }).getAttribute('aria-current')).toBe(mark);
+  });
+
+  it('scrolls the list to the top when the current page is tapped again', () => {
+    const list = document.body.appendChild(document.createElement('div'));
+    list.className = 'silo-content-body';
+    list.scrollTo = vi.fn();
+    setup();
+    fireEvent.click(screen.getByRole('button', { name: 'Library' }));
+    expect(list.scrollTo).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' });
+    list.remove();
+  });
+});
+
 describe('Chat tab', () => {
   it('sits next to Library and Search when the Librarian is ready, and opens /librarian', () => {
     ready = true;
@@ -90,6 +113,7 @@ describe('Chat tab', () => {
     const bar = within(screen.getByRole('navigation', { name: 'Phone navigation' }));
     expect(bar.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual([
       'Library',
+      'Feeds',
       'Chat',
       'Search',
       'More',

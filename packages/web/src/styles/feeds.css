@@ -169,3 +169,52 @@
   flex: 1;
   min-width: 0;
 }
+
+/* Phone feed headers: tabs span the full width, rows align with the header's 24px edge. */
+@media (max-width: 640px) {
+  .silo-frame .silo-panehead:has(.silo-feed-heading) {
+    padding-left: 0;
+  }
+  .silo-panehead:has(.silo-feed-heading) h1 {
+    padding-left: 60px;
+  }
+  /* The gap keeps each tab's enlarged hit area clear of the title row. */
+  .silo-feed-tabs {
+    margin: var(--s2) 12px 0 18px;
+  }
+  .silo-feed-tabs .silo-reader-segment > button::before {
+    inset: -8px -1px;
+  }
+  .silo-feeds-row {
+    min-height: 48px;
+    padding: var(--s3) var(--s3);
+  }
+  .silo-feeds-row:active {
+    background: var(--row-hover);
+  }
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .silo-feed-breadcrumb {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    align-self: center;
+  }
+  .silo-feed-form .silo-field,
+  .silo-feed-footer .silo-checkbox,
+  .silo-feeds-section-title > a,
+  .silo-feed-footer > .silo-feed-subscribe {
+    min-height: 44px;
+  }
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .silo-feed-heading {
+    align-items: center;
+  }
+  .silo-feeds-section-title > a {
+    display: inline-flex;
+    align-items: center;
+  }
+}

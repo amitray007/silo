@@ -1296,14 +1296,14 @@
   .silo-content {
     margin-left: 0;
   }
-  /* A 40px touch target whose icon sits on the row icons' 24px edge; the title takes the row
+  /* A 44px touch target whose icon sits on the row icons' 24px edge; the title takes the row
      titles' 60px edge. */
   .silo-frame .silo-list-menu {
     display: grid;
-    top: 2px;
-    left: 14px;
-    width: 40px;
-    height: 40px;
+    top: 0;
+    left: 12px;
+    width: 44px;
+    height: 44px;
   }
   .silo-frame .silo-panehead:not(.silo-chatpage-head) {
     padding-left: 60px;
@@ -2461,7 +2461,7 @@ div.silo-reader-notecard {
   background: none;
   cursor: pointer;
 }
-.silo-mobile-bar-button:is([aria-current="page"], [aria-expanded="true"]) {
+.silo-mobile-bar-button:is([aria-current], [aria-expanded="true"]) {
   background: var(--sel);
   color: var(--ink);
 }
@@ -2473,22 +2473,6 @@ div.silo-reader-notecard {
 /* The dots are zero-length strokes, so the bar's hairline stroke shrinks them to specks. */
 .silo-mobile-bar-more .silo-reader-icon {
   stroke-width: 3;
-}
-.silo-mobile-more.silo-menu-surface {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  right: 0;
-  width: 192px;
-  min-width: 192px;
-  border-radius: 8px;
-  transform-origin: bottom right;
-}
-.silo-mobile-more .silo-menu-item {
-  min-height: 32px;
-  height: 32px;
-}
-.silo-mobile-more .silo-menu-grab {
-  display: none;
 }
 .silo-content:has(.silo-three-pane[data-reader="true"]) .silo-mobile-bar {
   display: none;
@@ -2581,29 +2565,32 @@ div.silo-reader-notecard {
   text-underline-offset: 2px;
 }
 
-/* Touch fit: 40px hit areas on phones and coarse pointers. Hit areas grow; the look stays. */
+/* Touch fit: 44px hit areas on phones and coarse pointers. Hit areas grow; the look stays. */
 @media (max-width: 640px), (pointer: coarse) {
   .silo-reader-head .silo-reader-iconbtn {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
   }
   .silo-reader-segment button::before {
     content: "";
     position: absolute;
-    inset: -7px -1px;
+    inset: min(0px, calc((100% - 44px) / 2)) 0;
   }
   .silo-player-button,
   .silo-player-speed {
-    height: 40px;
+    height: 44px;
   }
   .silo-player-button {
-    width: 40px;
+    width: 44px;
   }
   .silo-player-speed {
-    min-width: 40px;
+    min-width: 44px;
   }
   .silo-player-seek {
-    height: 40px;
+    height: 44px;
+  }
+  :is(.silo-reader, .silo-original) .silo-reader-btn {
+    min-height: 44px;
   }
 }
 /* A finger has no hover, so the volume track never opens. */
@@ -2617,7 +2604,7 @@ div.silo-reader-notecard {
   pointer-events: none;
 }
 
-/* Chapter timestamps in a YouTube description: the link grows a 40px hit area, not its text. */
+/* Chapter timestamps in a YouTube description: the link grows its hit area, not its text. */
 @media (max-width: 640px), (pointer: coarse) {
   .silo-reader a[href*="youtube.com/watch"][href*="t="] {
     position: relative;
@@ -2625,6 +2612,176 @@ div.silo-reader-notecard {
   .silo-reader a[href*="youtube.com/watch"][href*="t="]::before {
     content: "";
     position: absolute;
-    inset: -7px -6px;
+    /* Chapters sit on consecutive lines, so the area stops near the line pitch. */
+    inset: -4px -6px;
+  }
+}
+
+/* Phone shell: collection sheet, header targets and the drawer. */
+@media (max-width: 640px) {
+  .silo-collection-sheet .silo-menu-label {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    gap: var(--s3);
+  }
+  .silo-sheet.silo-collection-sheet .silo-menu-item[aria-current="true"]:not(:active) {
+    background: var(--sel);
+  }
+  /* One scroller for the three drawer sections instead of one inside each. */
+  .silo-sidebar-sections {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .silo-sidebar .silo-tags {
+    flex: none;
+    min-height: 0;
+  }
+  .silo-sidebar .silo-tag-scroll {
+    flex: none;
+    overflow: visible;
+    mask-image: none;
+  }
+}
+/* Touch targets: 44px hit areas; the glyphs keep their size. */
+@media (max-width: 640px), (pointer: coarse) {
+  .silo-panehead .silo-capture .silo-add-trigger,
+  .silo-row-wrap .silo-row-actions[data-feed="true"] .silo-reader-iconbtn,
+  .silo-panehead .silo-reader-more .silo-reader-iconbtn,
+  .silo-sidebar-brandrow > button,
+  .silo-tags-header .silo-icon-btn-sm {
+    width: 44px;
+    height: 44px;
+  }
+  .silo-sidebar .silo-nav-item,
+  .silo-tags-header,
+  .silo-tags-toggle,
+  .silo-empty-trash {
+    min-height: 44px;
+  }
+  .silo-tags-toggle,
+  .silo-logo-link {
+    min-width: 44px;
+  }
+  .silo-logo-link {
+    min-height: 44px;
+    justify-content: center;
+  }
+  .silo-panehead .silo-icon-btn-sm {
+    position: relative;
+  }
+  .silo-panehead .silo-icon-btn-sm::after {
+    content: "";
+    position: absolute;
+    inset: -8px 0;
+  }
+  /* The drawn box stays 20px tall; the hit area reaches 44px. */
+  .silo-collection-trigger {
+    position: relative;
+    min-width: 44px;
+  }
+  .silo-collection-trigger::after {
+    content: "";
+    position: absolute;
+    inset: -12px 0;
+  }
+  .silo-sidebar-find-input {
+    height: 44px;
+    padding-right: 44px;
+  }
+  .silo-sidebar-find-clear {
+    inset: 0 0 0 auto;
+    width: 44px;
+  }
+}
+@media not ((hover: hover) and (pointer: fine)) {
+  .silo-search-kbd,
+  .silo-capture-hint {
+    display: none;
+  }
+}
+/* The add-link sheet keeps the input and its message above the keyboard. */
+@media (max-width: 640px) {
+  .silo-capture-sheet .silo-capture-entry {
+    padding: 0 var(--s2) var(--s2);
+  }
+  .silo-capture-sheet .silo-capture-form input {
+    height: 48px;
+    padding-right: 48px;
+  }
+  .silo-capture-sheet .silo-capture-submit {
+    width: 44px;
+    height: 44px;
+  }
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .silo-frame .silo-panehead .silo-reader-iconbtn {
+    width: 44px;
+    height: 44px;
+  }
+  /* The title clips for ellipsis, which would also clip the trigger's hit area. */
+  .silo-panehead .silo-collection h1 {
+    overflow: visible;
+  }
+  .silo-row-wrap .silo-row-actions[data-feed="true"] {
+    top: 0;
+  }
+}
+
+/* Phones: View settings is a bottom sheet. */
+@media (max-width: 640px) {
+  .silo-menu-sheet-layer > .silo-sheet.silo-reader-settings {
+    position: relative;
+    inset: auto;
+    width: 100%;
+    padding: 0 var(--s3) calc(var(--s3) + env(safe-area-inset-bottom, 0px));
+  }
+  .silo-sheet.silo-reader-settings .silo-menu-grab {
+    display: block;
+  }
+  .silo-sheet.silo-reader-settings .silo-reader-settings-row {
+    min-height: 48px;
+  }
+  .silo-sheet.silo-reader-settings .silo-toggle {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/* The reader head at phone widths: five 44px buttons and the segment leave no room for gaps. */
+@media (max-width: 420px) {
+  .silo-reader-head {
+    gap: 0;
+    padding: 0 4px;
+  }
+  .silo-reader-head .silo-reader-tools {
+    gap: 0;
+  }
+}
+@media (max-width: 640px) {
+  .silo-original-card {
+    overscroll-behavior: contain;
+  }
+}
+/* Small phones: the player bar drops the total time so every control fits. */
+@media (max-width: 359px) {
+  .silo-player-length {
+    display: none;
+  }
+}
+
+/* A post's video can share its row with a photo; that cell has room for the buttons only. */
+@media (max-width: 640px) {
+  .silo-player {
+    container-type: inline-size;
+  }
+  @container (max-width: 280px) {
+    .silo-player-time,
+    .silo-player-seek {
+      display: none;
+    }
+    .silo-player-bar {
+      justify-content: space-between;
+    }
   }
 }

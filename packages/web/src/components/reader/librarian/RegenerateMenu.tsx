@@ -12,8 +12,10 @@ import { createPortal } from 'react-dom';
 import { useAi, useSettings } from '../../../api/hooks';
 import type { AiProviderJson, AiProviderKind } from '../../../api/types';
 import { AI_PROVIDER_NAMES } from '../../../lib/aiModels';
+import { layoutMedia, useMediaQuery } from '../../../lib/breakpoints';
 import { useEscapeLayer } from '../../../lib/useEscapeLayer';
 import { trapDialogTab } from '../../ModalShell';
+import { PhoneSheet } from '../../PhoneSheet';
 import {
   filterModelGroups,
   keyedModelGroups,
@@ -73,7 +75,8 @@ function RegeneratePopover({
   const groups = useMemo(() => keyedModelGroups(providers), [providers]);
   const visible = useMemo(() => filterModelGroups(groups, search), [groups, search]);
   const unreadable = search.trim() ? [] : unreadableKinds(providers);
-  useEscapeLayer(true, onClose);
+  const phone = useMediaQuery(layoutMedia.phone);
+  useEscapeLayer(!phone, onClose);
 
   useLayoutEffect(() => {
     if (!trigger) return;
@@ -84,6 +87,8 @@ function RegeneratePopover({
   }, [trigger]);
 
   useEffect(() => {
+    // The phone sheet has a scrim, and no keyboard until the field is tapped.
+    if (phone) return;
     input.current?.focus({ preventScroll: true });
     function outside(event: PointerEvent) {
       const target = event.target as Node;
@@ -91,8 +96,76 @@ function RegeneratePopover({
     }
     document.addEventListener('pointerdown', outside);
     return () => document.removeEventListener('pointerdown', outside);
-  }, [trigger, onClose]);
+  }, [trigger, onClose, phone]);
 
+  const body = (
+    <>
+      <Command label="Regenerate answer" shouldFilter={false} defaultValue={TRY_AGAIN} loop>
+        <Command.Item
+          value={TRY_AGAIN}
+          disabled={search.trim() !== ''}
+          className="silo-palette-row silo-regen-again"
+          onSelect={() => onPick()}
+        >
+          <ReaderIcon name="sync" size={16} />
+          <span className="silo-regen-again-label">Try again</span>
+          {currentLabel && <span className="silo-regen-again-model">{currentLabel}</span>}
+        </Command.Item>
+        <div className="silo-palette-input">
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            aria-hidden="true"
+          >
+            <circle cx="10.5" cy="10.5" r="6.5" />
+            <path d="m16 16 4.5 4.5" />
+          </svg>
+          <Command.Input
+            ref={input}
+            placeholder="Regenerate with another model"
+            aria-label="Search models"
+            autoCapitalize="off"
+            spellCheck={false}
+            onValueChange={setSearch}
+          />
+        </div>
+        <Command.List label="Models">
+          <Command.Empty>{search ? 'No models match' : 'No models loaded yet'}</Command.Empty>
+          <ModelOptions groups={visible} value={current} onPick={onPick} logoSize={16} />
+          {unreadable.map((kind) => (
+            <div key={kind} className="silo-regen-unreadable">
+              <span className="silo-regen-unreadable-name">
+                <ProviderLogo kind={kind} size={16} />
+                {AI_PROVIDER_NAMES[kind]}
+              </span>
+              <span>Key cannot be read. Add it again in Settings → AI.</span>
+            </div>
+          ))}
+        </Command.List>
+      </Command>
+      <p className="silo-regen-foot">
+        Your default stays {defaultLabel ?? 'the model in Settings'}. Change it in Settings → AI.
+      </p>
+    </>
+  );
+  if (phone)
+    return (
+      <PhoneSheet
+        id={id}
+        label="Regenerate answer"
+        className="silo-regen-sheet"
+        onClose={onClose}
+        onKeyDown={(event) => {
+          if (event.key !== 'Tab') event.stopPropagation();
+        }}
+      >
+        <div className="silo-model-picker-popover silo-regen-popover">{body}</div>
+      </PhoneSheet>
+    );
   return createPortal(
     <div className="silo-model-picker-layer">
       <div
@@ -108,56 +181,7 @@ function RegeneratePopover({
           event.stopPropagation();
         }}
       >
-        <Command label="Regenerate answer" shouldFilter={false} defaultValue={TRY_AGAIN} loop>
-          <Command.Item
-            value={TRY_AGAIN}
-            disabled={search.trim() !== ''}
-            className="silo-palette-row silo-regen-again"
-            onSelect={() => onPick()}
-          >
-            <ReaderIcon name="sync" size={16} />
-            <span className="silo-regen-again-label">Try again</span>
-            {currentLabel && <span className="silo-regen-again-model">{currentLabel}</span>}
-          </Command.Item>
-          <div className="silo-palette-input">
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              aria-hidden="true"
-            >
-              <circle cx="10.5" cy="10.5" r="6.5" />
-              <path d="m16 16 4.5 4.5" />
-            </svg>
-            <Command.Input
-              ref={input}
-              placeholder="Regenerate with another model"
-              aria-label="Search models"
-              autoCapitalize="off"
-              spellCheck={false}
-              onValueChange={setSearch}
-            />
-          </div>
-          <Command.List label="Models">
-            <Command.Empty>{search ? 'No models match' : 'No models loaded yet'}</Command.Empty>
-            <ModelOptions groups={visible} value={current} onPick={onPick} logoSize={16} />
-            {unreadable.map((kind) => (
-              <div key={kind} className="silo-regen-unreadable">
-                <span className="silo-regen-unreadable-name">
-                  <ProviderLogo kind={kind} size={16} />
-                  {AI_PROVIDER_NAMES[kind]}
-                </span>
-                <span>Key cannot be read. Add it again in Settings → AI.</span>
-              </div>
-            ))}
-          </Command.List>
-        </Command>
-        <p className="silo-regen-foot">
-          Your default stays {defaultLabel ?? 'the model in Settings'}. Change it in Settings → AI.
-        </p>
+        {body}
       </div>
     </div>,
     document.body,

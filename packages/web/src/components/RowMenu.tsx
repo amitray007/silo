@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useRefreshReader, useRetryCapture, useTrashLink } from '../api/hooks';
 import type { LinkJson } from '../api/types';
-import { layoutMedia } from '../lib/breakpoints';
+import { layoutMedia, useMediaQuery } from '../lib/breakpoints';
 import { isFeedPost } from '../lib/isFeedPost';
 import { deriveTitleFromUrl } from '../lib/url';
 import { MenuPresence } from './MenuPresence';
@@ -40,6 +40,7 @@ export function LinkMenuActions({
   const { openEdit } = useRowMenu();
   const libraryPost = !isFeedPost(link);
   const [tagsOpen, setTagsOpen] = useState(false);
+  const phone = useMediaQuery(layoutMedia.phone);
   const [copied, setCopied] = useState(false);
   const [copiedOriginal, setCopiedOriginal] = useState(false);
   const trash = useTrashLink();
@@ -174,7 +175,7 @@ export function LinkMenuActions({
               <TagPicker
                 membership={tags}
                 link={link}
-                className="silo-tags-flyout"
+                className={phone ? 'silo-tags-sheet' : 'silo-tags-flyout'}
                 onClose={() => setTagsOpen(false)}
                 onMouseEnter={keep}
                 onMouseLeave={hide}

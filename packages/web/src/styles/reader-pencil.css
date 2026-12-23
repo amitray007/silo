@@ -150,12 +150,12 @@
 }
 @media (max-width: 640px), (pointer: coarse) {
   .silo-pencil-play {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
   }
   .silo-reader-dockchev {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
   }
 }
 

@@ -36,6 +36,9 @@ export function resolveInitialTheme(
   return readStoredTheme(storage) ?? readSystemTheme(matchMediaFn);
 }
 
+/** The `--bg` of each theme in tokens.css, for the browser bar. Mirrored in index.html. */
+const THEME_COLORS: Record<Theme, string> = { light: '#fcfcfc', dark: '#0a0a0a' };
+
 /** Applies the theme to <html> so `:root[data-theme="dark"]` tokens match. */
 export function applyThemeToDocument(theme: Theme, root: HTMLElement = document.documentElement) {
   if (theme === 'dark') {
@@ -43,6 +46,8 @@ export function applyThemeToDocument(theme: Theme, root: HTMLElement = document.
   } else {
     root.removeAttribute('data-theme');
   }
+  for (const meta of root.ownerDocument.querySelectorAll('meta[name="theme-color"]'))
+    meta.setAttribute('content', THEME_COLORS[theme]);
 }
 
 const pendingThemeFrames = new WeakMap<HTMLElement, number>();

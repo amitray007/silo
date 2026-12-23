@@ -5,6 +5,7 @@ import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../api/hooks';
 import type { SettingsMap } from '../api/types';
+import { layoutMedia } from '../lib/breakpoints';
 import {
   githubSourceData,
   hackerNewsSourceData,
@@ -251,6 +252,27 @@ describe('CommandPalette', () => {
     await screen.findByText('Found');
     await act(async () => new Promise((resolve) => setTimeout(resolve, 200)));
     expect(status.textContent).toBe('');
+  });
+
+  it('on a phone, Back closes the palette and focus returns to the Search button', async () => {
+    const media = window.matchMedia;
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      ...media(query),
+      matches: query === layoutMedia.phone,
+    }));
+    mockFetchByPath({});
+    const search = document.createElement('button');
+    search.className = 'silo-mobile-bar-button';
+    search.setAttribute('aria-label', 'Search');
+    document.body.append(search);
+    await renderPalette();
+    pressCmdK();
+    expect(screen.getByRole('dialog', { name: 'Command palette' })).toBeDefined();
+    act(() => window.history.back());
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.activeElement).toBe(search);
+    search.remove();
+    vi.mocked(window.matchMedia).mockRestore();
   });
 
   it('renders nothing until opened', async () => {

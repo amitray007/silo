@@ -1096,3 +1096,22 @@ select {
 .silo-spinner > svg {
   display: block;
 }
+
+/* On phones the settings select lists its options in the shared bottom sheet. */
+@media (max-width: 640px) {
+  .silo-settings-select-sheet .silo-settings-select-menu {
+    position: static;
+    width: 100%;
+    max-height: none;
+    overflow: visible;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+    animation: none;
+  }
+  .silo-settings-select-sheet .silo-settings-select-option {
+    min-height: 48px;
+    font-size: 16px;
+  }
+}

@@ -27,7 +27,7 @@ no business logic — it translates `user interaction ↔ API call ↔ rendered 
 - Use CSS media queries for layout, with no JavaScript layout branch for
   first paint. The prototype's frame width maps to the app viewport.
 - Drawers support keyboard use, focus management, outside click, and Escape.
-  Touch targets are at least 40px; touch actions do not depend on hover.
+  Touch targets are at least 44px; touch actions do not depend on hover.
 - Keep list ownership in LibraryView, TagView, and TrashView. Shared reader
   components live in `src/components/reader/`.
 

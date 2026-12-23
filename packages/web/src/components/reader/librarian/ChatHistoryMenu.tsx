@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { type ChatSummary, useLibrarianHistory } from '../../../api/librarian';
+import { layoutMedia, useMediaQuery } from '../../../lib/breakpoints';
+import { useOverlayHistory } from '../../../lib/overlayHistory';
 import { relativeTimeFromNow } from '../../../lib/relativeTime';
 import { useEscapeLayer } from '../../../lib/useEscapeLayer';
 import { MenuSurface } from '../../MenuSurface';
@@ -62,6 +64,8 @@ export function ChatHistoryMenu({
   });
   // Escape cancels a pending delete before it closes the menu.
   useEscapeLayer(confirming !== null, () => setConfirming(null));
+  const phone = useMediaQuery(layoutMedia.phone);
+  useOverlayHistory(phone && confirming !== null, () => setConfirming(null));
 
   // The menu opens before its chats arrive; once they do, keys start on the open chat.
   const firstRows = chats.length > 0;
@@ -114,13 +118,7 @@ export function ChatHistoryMenu({
   }
 
   return (
-    <MenuSurface
-      className="silo-chat-history"
-      role="dialog"
-      label="Chat history"
-      sheet={false}
-      onClose={onClose}
-    >
+    <MenuSurface className="silo-chat-history" role="dialog" label="Chat history" onClose={onClose}>
       {/* biome-ignore lint/a11y/noStaticElementInteractions: the scroller only routes keys from its buttons. */}
       <div
         className="silo-chat-history-scroll"

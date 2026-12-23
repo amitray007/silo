@@ -20,7 +20,10 @@ import './styles/reader-listen.css';
 import './styles/reader-notes.css';
 import './styles/reader-pencil.css';
 import './styles/reader-place.css';
+import './styles/phone.css';
 import { handlePreloadError } from './lib/chunkReload';
+// Listens for Back before BrowserRouter does, so it must load with the entry, not with a lazy route.
+import './lib/overlayHistory';
 import { ThemeProvider } from './theme/ThemeProvider';
 
 window.addEventListener('vite:preloadError', handlePreloadError);

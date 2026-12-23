@@ -1,6 +1,7 @@
 import { Command } from 'cmdk';
 import {
   type CSSProperties,
+  type RefObject,
   useEffect,
   useId,
   useLayoutEffect,
@@ -11,8 +12,10 @@ import {
 import { createPortal } from 'react-dom';
 import type { AiProviderJson, AiProviderKind } from '../../api/types';
 import { AI_PROVIDER_NAMES } from '../../lib/aiModels';
+import { layoutMedia, useMediaQuery } from '../../lib/breakpoints';
 import { useEscapeLayer } from '../../lib/useEscapeLayer';
 import { trapDialogTab } from '../ModalShell';
+import { PhoneSheet } from '../PhoneSheet';
 import {
   filterModelGroups,
   isolateCommandKeys,
@@ -22,6 +25,112 @@ import {
   ModelOptions,
 } from './modelOptions';
 import { ProviderLogo } from './ProviderLogo';
+
+type ModelListProps = {
+  groups: ModelGroup[];
+  value: ModelChoice | null;
+  missing: string | null;
+  onPick: (choice: ModelChoice) => void;
+};
+
+/** Search, provider chips and models, shared by the popover and the phone sheet. */
+function ModelCommand({
+  groups,
+  value,
+  missing,
+  onPick,
+  inputRef,
+}: ModelListProps & { inputRef?: RefObject<HTMLInputElement | null> }) {
+  const [provider, setProvider] = useState<AiProviderKind | 'all'>('all');
+  const [search, setSearch] = useState('');
+  const list = useRef<HTMLDivElement>(null);
+  const previousFilter = useRef({ search, provider });
+  const visibleGroups = useMemo(
+    () =>
+      filterModelGroups(
+        provider === 'all' ? groups : groups.filter((group) => group.kind === provider),
+        search,
+      ),
+    [groups, provider, search],
+  );
+
+  useLayoutEffect(() => {
+    if (previousFilter.current.search === search && previousFilter.current.provider === provider) {
+      return;
+    }
+    previousFilter.current = { search, provider };
+    // cmdk activates the first rendered item on each input change, even with filtering off.
+    if (list.current) list.current.scrollTop = 0;
+  }, [search, provider]);
+
+  return (
+    <Command
+      label="Search models"
+      shouldFilter={false}
+      defaultValue={missing || !value ? '' : JSON.stringify([value.provider, value.id])}
+      loop
+    >
+      <div className="silo-palette-input">
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          aria-hidden="true"
+        >
+          <circle cx="10.5" cy="10.5" r="6.5" />
+          <path d="m16 16 4.5 4.5" />
+        </svg>
+        <Command.Input
+          ref={inputRef}
+          placeholder="Search models"
+          aria-label="Search models"
+          autoCapitalize="off"
+          spellCheck={false}
+          onValueChange={setSearch}
+        />
+      </div>
+      {missing && <p className="silo-model-missing silo-model-missing-header">{missing}</p>}
+      <fieldset className="silo-model-provider-chips" aria-label="Filter by provider">
+        <button
+          type="button"
+          className="silo-model-chip"
+          aria-pressed={provider === 'all'}
+          onKeyDown={isolateCommandKeys}
+          onClick={() => setProvider('all')}
+        >
+          All
+        </button>
+        {groups.map((group) => (
+          <button
+            key={group.kind}
+            type="button"
+            className="silo-model-chip"
+            aria-pressed={provider === group.kind}
+            onKeyDown={isolateCommandKeys}
+            onClick={() => setProvider(group.kind)}
+          >
+            <ProviderLogo kind={group.kind} size={14} />
+            {AI_PROVIDER_NAMES[group.kind]}{' '}
+            <span className="silo-model-count">{group.models.length}</span>
+          </button>
+        ))}
+      </fieldset>
+      <Command.List ref={list} label="Models">
+        <Command.Empty>
+          {!groups.length
+            ? 'Add a key in Providers'
+            : !search && groups.every((group) => group.models.length === 0)
+              ? 'No models loaded yet - use Refresh on a provider'
+              : 'No models match'}
+        </Command.Empty>
+        <ModelOptions groups={visibleGroups} value={value} onPick={onPick} />
+      </Command.List>
+    </Command>
+  );
+}
 
 /** Mounted only while open, so each new search starts with all providers. */
 function ModelPickerPopover({
@@ -43,31 +152,10 @@ function ModelPickerPopover({
   onClose: () => void;
   onPick: (choice: ModelChoice) => void;
 }) {
-  const [provider, setProvider] = useState<AiProviderKind | 'all'>('all');
-  const [search, setSearch] = useState('');
   const [position, setPosition] = useState<CSSProperties>({});
   const panel = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  const list = useRef<HTMLDivElement>(null);
-  const previousFilter = useRef({ search, provider });
-  const visibleGroups = useMemo(
-    () =>
-      filterModelGroups(
-        provider === 'all' ? groups : groups.filter((group) => group.kind === provider),
-        search,
-      ),
-    [groups, provider, search],
-  );
   useEscapeLayer(true, onClose);
-
-  useLayoutEffect(() => {
-    if (previousFilter.current.search === search && previousFilter.current.provider === provider) {
-      return;
-    }
-    previousFilter.current = { search, provider };
-    // cmdk activates the first rendered item on each input change, even with filtering off.
-    if (list.current) list.current.scrollTop = 0;
-  }, [search, provider]);
 
   useLayoutEffect(() => {
     // The content pane excludes Settings' header and close button.
@@ -132,12 +220,6 @@ function ModelPickerPopover({
 
   return createPortal(
     <div className="silo-model-picker-layer">
-      <button
-        type="button"
-        className="silo-model-picker-scrim"
-        aria-label="Close model picker"
-        onClick={onClose}
-      />
       <div
         ref={panel}
         id={id}
@@ -152,71 +234,13 @@ function ModelPickerPopover({
           event.stopPropagation();
         }}
       >
-        <Command
-          label="Search models"
-          shouldFilter={false}
-          defaultValue={missing || !value ? '' : JSON.stringify([value.provider, value.id])}
-          loop
-        >
-          <div className="silo-palette-input">
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              aria-hidden="true"
-            >
-              <circle cx="10.5" cy="10.5" r="6.5" />
-              <path d="m16 16 4.5 4.5" />
-            </svg>
-            <Command.Input
-              ref={input}
-              placeholder="Search models"
-              aria-label="Search models"
-              autoCapitalize="off"
-              spellCheck={false}
-              onValueChange={setSearch}
-            />
-          </div>
-          {missing && <p className="silo-model-missing silo-model-missing-header">{missing}</p>}
-          <fieldset className="silo-model-provider-chips" aria-label="Filter by provider">
-            <button
-              type="button"
-              className="silo-model-chip"
-              aria-pressed={provider === 'all'}
-              onKeyDown={isolateCommandKeys}
-              onClick={() => setProvider('all')}
-            >
-              All
-            </button>
-            {groups.map((group) => (
-              <button
-                key={group.kind}
-                type="button"
-                className="silo-model-chip"
-                aria-pressed={provider === group.kind}
-                onKeyDown={isolateCommandKeys}
-                onClick={() => setProvider(group.kind)}
-              >
-                <ProviderLogo kind={group.kind} size={14} />
-                {AI_PROVIDER_NAMES[group.kind]}{' '}
-                <span className="silo-model-count">{group.models.length}</span>
-              </button>
-            ))}
-          </fieldset>
-          <Command.List ref={list} label="Models">
-            <Command.Empty>
-              {!groups.length
-                ? 'Add a key in Providers'
-                : !search && groups.every((group) => group.models.length === 0)
-                  ? 'No models loaded yet - use Refresh on a provider'
-                  : 'No models match'}
-            </Command.Empty>
-            <ModelOptions groups={visibleGroups} value={value} onPick={onPick} />
-          </Command.List>
-        </Command>
+        <ModelCommand
+          groups={groups}
+          value={value}
+          missing={missing}
+          onPick={onPick}
+          inputRef={input}
+        />
       </div>
     </div>,
     document.body,
@@ -252,6 +276,12 @@ export function ModelPicker({
     .find((p) => p.kind === value?.provider)
     ?.models?.find((m) => m.id === value?.id);
   const missing = value && !chosen ? `${value.id} - no longer available` : null;
+  const phone = useMediaQuery(layoutMedia.phone);
+  const pick = (choice: ModelChoice) => {
+    restoreAfterSave.current = true;
+    close();
+    onChange(choice);
+  };
   function close() {
     setOpen(false);
     trigger.current?.focus({ preventScroll: true });
@@ -305,22 +335,25 @@ export function ModelPicker({
           </svg>
         </span>
       </button>
-      {open && !disabled && (
-        <ModelPickerPopover
-          id={id}
-          label={label}
-          groups={groups}
-          value={value}
-          missing={missing}
-          trigger={trigger.current}
-          onClose={close}
-          onPick={(choice) => {
-            restoreAfterSave.current = true;
-            close();
-            onChange(choice);
-          }}
-        />
-      )}
+      {open &&
+        !disabled &&
+        (phone ? (
+          // Focus stays on the sheet, so the keyboard opens only when the search field is tapped.
+          <PhoneSheet id={id} label={label} className="silo-model-picker-sheet" onClose={close}>
+            <ModelCommand groups={groups} value={value} missing={missing} onPick={pick} />
+          </PhoneSheet>
+        ) : (
+          <ModelPickerPopover
+            id={id}
+            label={label}
+            groups={groups}
+            value={value}
+            missing={missing}
+            trigger={trigger.current}
+            onClose={close}
+            onPick={pick}
+          />
+        ))}
     </span>
   );
 }
