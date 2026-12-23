@@ -58,6 +58,7 @@ function sheetMotion(panel: HTMLElement, scrim: HTMLElement | null) {
   };
   return {
     follow,
+    rest,
     /** Stops a settle where it is and returns that offset. */
     grab(): number {
       clearTimeout(timer);
@@ -88,6 +89,8 @@ function sheetMotion(panel: HTMLElement, scrim: HTMLElement | null) {
 
 function attachDrag(panel: HTMLElement, scrim: HTMLElement | null, onDismissed: () => void) {
   const motion = sheetMotion(panel, scrim);
+  // A sheet reopened during its exit still carries the drag's off-screen styles.
+  motion.rest();
   let gesture: Gesture | undefined;
   let dismissing = false;
 

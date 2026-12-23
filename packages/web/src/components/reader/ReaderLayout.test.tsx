@@ -1381,6 +1381,24 @@ it('opens the phone drawer from the sidebar button and returns focus to it on cl
   expect(document.activeElement).toBe(button);
 });
 
+it('moves a feed post Save and Archive into More on a narrow phone head', async () => {
+  const media = window.matchMedia;
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...media(query),
+    matches: [
+      layoutMedia.phone,
+      layoutMedia.fullWindowReader,
+      layoutMedia.narrowReaderHead,
+    ].includes(query as never),
+  }));
+  renderReader({ live: [{ ...a, feedId: 'feed-one' }], route: '/?link=a' });
+  await selected();
+  expect(reader().queryByRole('button', { name: /save to home|^archive$/i })).toBeNull();
+  fireEvent.click(reader().getByRole('button', { name: 'More actions' }));
+  expect(screen.getByRole('menuitem', { name: 'Save to Home' })).toBeDefined();
+  expect(screen.getByRole('menuitem', { name: 'Archive' })).toBeDefined();
+});
+
 it('opens the Type sheet from the dock, applies and persists settings, and closes on Escape', async () => {
   const { container } = renderReader({
     route: '/?link=a',

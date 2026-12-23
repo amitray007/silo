@@ -142,11 +142,7 @@ function CreateTokenForm() {
             background: 'var(--bg2)',
           }}
         >
-          <code
-            className="silo-copy-code"
-          >
-            {created.token}
-          </code>
+          <code className="silo-copy-code">{created.token}</code>
           <button
             type="button"
             className="silo-settings-btn"

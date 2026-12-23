@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 const MARKER = 'siloDock';
+const SKIP_TIMEOUT_MS = 500;
 type Entry = { token: string; url: string; live: boolean; close: () => void };
 
 /** Entries we put in browser history, oldest first. A dead one still needs consuming. */
@@ -8,6 +9,7 @@ let pushed: Entry[] = [];
 let pending: Entry[] = [];
 let waiting: (() => void)[] = [];
 let traveling = false;
+let skipTimer: ReturnType<typeof setTimeout> | undefined;
 let scheduled = false;
 let listening = false;
 let lastIndex: number | undefined;
@@ -125,12 +127,18 @@ function skipGhost(event: PopStateEvent, token: string, direction: number) {
   event.stopImmediatePropagation();
   traveling = true;
   const atTail = tail?.token === token && tail.length === window.history.length;
-  // Forward has no destination beyond the tail; return to the page instead.
-  if (direction > 0 && !atTail) window.history.forward();
+  // Forward has no destination beyond the tail, and a reload forgets the tail: go back then.
+  if (direction > 0 && tail && !atTail) window.history.forward();
   else window.history.back();
+  // A move past either end fires no popstate; never leave navigation queued behind it.
+  skipTimer = setTimeout(() => {
+    traveling = false;
+    schedule();
+  }, SKIP_TIMEOUT_MS);
 }
 
 function onPopState(event: PopStateEvent) {
+  clearTimeout(skipTimer);
   const index = historyIndex();
   const previous = lastIndex;
   lastIndex = index;

@@ -13,9 +13,9 @@ it.each([
   expect(shouldClose(release)).toBe(expected);
 });
 
-function Sheet({ onClose }: { onClose: () => void }) {
+function Sheet({ onClose, enabled = true }: { onClose: () => void; enabled?: boolean }) {
   const panel = useRef<HTMLDivElement>(null);
-  useSheetDrag(panel, { enabled: true, onClose });
+  useSheetDrag(panel, { enabled, onClose });
   return (
     <div ref={panel} data-testid="panel">
       <div data-testid="list">
@@ -53,6 +53,15 @@ describe('a touch on the sheet', () => {
     // The sheet stayed enabled, so it refused: it comes back and clears its styles.
     act(() => vi.advanceTimersByTime(240));
     expect(panel.style.transform).toBe('');
+  });
+
+  it('drops the off-screen styles when reopened during the exit', () => {
+    const view = render(<Sheet onClose={() => {}} />);
+    drag(200);
+    act(() => vi.advanceTimersByTime(180));
+    view.rerender(<Sheet onClose={() => {}} enabled={false} />);
+    view.rerender(<Sheet onClose={() => {}} />);
+    expect(screen.getByTestId('panel').style.transform).toBe('');
   });
 
   it('settles back after a short drag', () => {

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { layoutMedia } from '../lib/breakpoints';
 import { ModalShell } from './ModalShell';
 
 /** The scrim is the `role="dialog"` panel's parent — walking up one level from the panel gets it without a separate query. */
@@ -114,4 +115,25 @@ it('dismisses only when the press and click both target the backdrop', () => {
   fireEvent.pointerDown(layer);
   fireEvent.click(layer);
   expect(close).toHaveBeenCalledOnce();
+});
+
+it('on a phone, returns focus to a trigger that was tapped', () => {
+  const media = window.matchMedia;
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...media(query),
+    matches: query === layoutMedia.phone,
+  }));
+  const trigger = document.createElement('button');
+  document.body.append(trigger);
+  trigger.focus();
+  fireEvent.pointerDown(trigger);
+  const view = render(
+    <ModalShell width={400} ariaLabel="Phone" onClose={() => {}}>
+      body
+    </ModalShell>,
+  );
+  view.unmount();
+  expect(document.activeElement).toBe(trigger);
+  trigger.remove();
+  vi.mocked(window.matchMedia).mockRestore();
 });

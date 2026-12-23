@@ -74,6 +74,7 @@ export function ModalShell({
   anchored = false,
   returnFocus,
   closing = false,
+  onDragClose = onClose,
 }: {
   /** Preferred width, capped to the available viewport. */
   width: number;
@@ -102,6 +103,8 @@ export function ModalShell({
   returnFocus?: () => HTMLElement | null | Promise<HTMLElement | null>;
   /** Keep mounted during a caller-owned exit, then let the caller unmount. */
   closing?: boolean;
+  /** A phone drag-down, when it must close more than Escape and Back do. */
+  onDragClose?: () => void;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<Element | null>(null);
@@ -127,10 +130,12 @@ export function ModalShell({
         });
         return;
       }
-      if (!openedViaKeyboard) return;
+      // Touch paints no focus ring, so a phone always returns focus.
+      const touch = matchMedia(layoutMedia.phone).matches;
+      if (!touch && !openedViaKeyboard) return;
       const trigger = triggerRef.current;
       if (trigger instanceof HTMLElement && document.contains(trigger)) {
-        trigger.focus();
+        trigger.focus({ preventScroll: touch });
       }
     };
   }, []);
@@ -143,7 +148,7 @@ export function ModalShell({
   const phone = matchMedia(layoutMedia.phone).matches;
   const draggable = phone && variant === 'sheet';
   useOverlayHistory(phone && !closing, onClose);
-  useSheetDrag(panelRef, { enabled: draggable && !closing, onClose });
+  useSheetDrag(panelRef, { enabled: draggable && !closing, onClose: onDragClose });
 
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: scrim dismiss is pointer-only convenience — Escape (handled by the document listener above) is the keyboard-equivalent close path, matching v3.

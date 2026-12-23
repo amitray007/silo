@@ -121,6 +121,11 @@
   .silo-modal-panel-sheet > .silo-dialog-content:not(:has(.silo-modal-footer)) {
     padding-bottom: var(--s5);
   }
+  /* A focused field stops clear of the sticky title and submit row. */
+  .silo-modal-panel-sheet,
+  .silo-modal-panel-sheet > .silo-dialog-content {
+    scroll-padding-block: 72px 88px;
+  }
   .silo-modal-panel-sheet .silo-dialog-content .silo-modal-header,
   .silo-modal-panel-sheet .silo-dialog-content .silo-modal-footer {
     position: sticky;
@@ -157,5 +162,13 @@
   .silo-menu-sheet-layer[data-closing="true"] > .silo-menu-scrim {
     animation: none;
     transition: none;
+  }
+}
+
+/* The tag page's Delete label leaves no room for the tag name on the narrowest phones.
+ * The button keeps its accessible name. */
+@media (max-width: 380px) {
+  .silo-header-action-label {
+    display: none;
   }
 }

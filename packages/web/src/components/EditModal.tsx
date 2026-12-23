@@ -80,6 +80,9 @@ export function EditModal({
       width={448}
       ariaLabel="Edit link"
       onClose={close}
+      onDragClose={() => {
+        if (!busy) closeEdit();
+      }}
       maxHeight="calc(100dvh - 32px)"
       onKeyDown={(event) => {
         if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {

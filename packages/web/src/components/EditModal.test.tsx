@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { layoutMedia } from '../lib/breakpoints';
 import { makeLink } from '../test/fixtures';
 import { EditModal } from './EditModal';
 import { RowMenuProvider, useRowMenu } from './RowMenuContext';
@@ -270,6 +271,28 @@ describe('EditModal', () => {
     renderModal();
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('on a phone, a drag closes Edit with tag suggestions open; Escape only closes them', async () => {
+    const media = window.matchMedia;
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      ...media(query),
+      matches: query === layoutMedia.phone,
+    }));
+    renderModal();
+    const tags = () => document.getElementById('edit-tags') as HTMLElement;
+    fireEvent.focus(tags());
+    act(() => tags().focus());
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.getByRole('dialog', { name: 'Edit link' })).toBeDefined();
+    act(() => tags().focus());
+    expect(tags().getAttribute('aria-expanded')).toBe('true');
+    const heading = screen.getByRole('heading', { name: 'Edit link' });
+    fireEvent.touchStart(heading, { touches: [{ clientX: 0, clientY: 0 }] });
+    fireEvent.touchMove(heading, { touches: [{ clientX: 0, clientY: 200 }] });
+    fireEvent.touchEnd(heading, { touches: [] });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit link' })).toBeNull());
+    vi.mocked(window.matchMedia).mockRestore();
   });
 
   it('clicking the scrim (outside the panel) closes the modal', () => {

@@ -339,18 +339,8 @@ export function ModelPicker({
         !disabled &&
         (phone ? (
           // Focus stays on the sheet, so the keyboard opens only when the search field is tapped.
-          <PhoneSheet
-            id={id}
-            label={label}
-            className="silo-model-picker-sheet"
-            onClose={close}
-          >
-            <ModelCommand
-              groups={groups}
-              value={value}
-              missing={missing}
-              onPick={pick}
-            />
+          <PhoneSheet id={id} label={label} className="silo-model-picker-sheet" onClose={close}>
+            <ModelCommand groups={groups} value={value} missing={missing} onPick={pick} />
           </PhoneSheet>
         ) : (
           <ModelPickerPopover

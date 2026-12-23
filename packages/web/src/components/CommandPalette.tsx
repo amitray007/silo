@@ -689,6 +689,20 @@ export function CommandPalette({ palette }: { palette: ReturnType<typeof useComm
   return <CommandPaletteInner palette={palette} />;
 }
 
+/** A tap may not focus the button that opened the palette, so a phone names it. */
+function useReturnToSearchButton(phone: boolean) {
+  useEffect(() => {
+    if (!phone) return;
+    return () => {
+      // Something else may have taken focus, such as the reader a result opened.
+      if (document.activeElement !== document.body) return;
+      document
+        .querySelector<HTMLElement>('.silo-mobile-bar-button[aria-label="Search"]')
+        ?.focus({ preventScroll: true });
+    };
+  }, [phone]);
+}
+
 /**
  * Keyboard-nav hover (palette-keyboard-hover slice), extracted as a named hook
  * to match this file's own convention (`usePaletteResults`/`useStableResults`)
@@ -809,6 +823,7 @@ function CommandPaletteInner({ palette }: { palette: ReturnType<typeof useComman
   const panelRef = useRef<HTMLDivElement>(null);
   const phone = useMediaQuery(layoutMedia.phone);
   useOverlayHistory(phone, closePalette);
+  useReturnToSearchButton(phone);
   const { data: settings } = useSettings();
   const [activeValue, setActiveValue] = usePaletteKeyboardHover(
     results,

@@ -136,8 +136,7 @@ function SettingsPanel({
     <div
       id={`settings-panel-${tab}`}
       className="silo-settings-panel"
-      role={phone ? undefined : 'tabpanel'}
-      aria-labelledby={phone ? undefined : `settings-tab-${tab}`}
+      {...(phone ? {} : { role: 'tabpanel', 'aria-labelledby': `settings-tab-${tab}` })}
       data-slide={(phone && slide) || undefined}
     >
       {!phone && <h3>{TABS.find((entry) => entry.key === tab)?.name}</h3>}
@@ -249,9 +248,7 @@ export function SettingsModal() {
       ) : (
         <SettingsTabStrip tab={tab} onSelect={setTab} />
       )}
-      {(!phone || inSection) && (
-        <SettingsPanel tab={tab} phone={phone} slide={moved.current} />
-      )}
+      {(!phone || inSection) && <SettingsPanel tab={tab} phone={phone} slide={moved.current} />}
     </ModalShell>
   );
 }

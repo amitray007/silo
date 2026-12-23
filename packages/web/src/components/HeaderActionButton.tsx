@@ -73,7 +73,7 @@ export function HeaderActionButton({
         }}
       >
         {icon}
-        {label}
+        <span className="silo-header-action-label">{label}</span>
       </button>
       {message && (
         <span
