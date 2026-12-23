@@ -527,7 +527,7 @@
   }
 }
 
-/* Touch: the toolbar, popover and sheet controls reach 40px (docs/rules/web-react.md). */
+/* Touch: the toolbar, popover and sheet controls reach 44px (docs/rules/web-react.md). */
 @media (max-width: 640px), (pointer: coarse) {
   .silo-sb-btn {
     min-width: 44px;
@@ -536,13 +536,19 @@
   .silo-sb-menu button {
     min-height: 44px;
   }
-  /* Dot size plus gap is 40px, so each dot's touch cell is 40px wide. */
+  /* Dot size plus gap is 44px, so the ::before cells meet without overlapping. */
   .silo-colors {
-    gap: 12px;
+    gap: 16px;
   }
   .silo-color {
+    position: relative;
     width: 28px;
     height: 28px;
+  }
+  .silo-color::before {
+    content: "";
+    position: absolute;
+    inset: -8px;
   }
   .silo-dot14 {
     width: 22px;
@@ -550,14 +556,14 @@
   }
   .silo-dots,
   .silo-sb-picker {
-    gap: 18px;
+    gap: 22px;
   }
   .silo-notepop .silo-stepper-btn {
-    min-width: 40px;
-    height: 40px;
+    min-width: 44px;
+    height: 44px;
   }
   .silo-notepop-back {
-    min-height: 40px;
+    min-height: 44px;
   }
 }
 

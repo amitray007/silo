@@ -202,6 +202,8 @@
     min-height: 44px;
     align-self: center;
   }
+  .silo-feed-form .silo-field,
+  .silo-feed-footer .silo-checkbox,
   .silo-feeds-section-title > a,
   .silo-feed-footer > .silo-feed-subscribe {
     min-height: 44px;

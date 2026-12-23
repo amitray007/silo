@@ -2589,7 +2589,7 @@ div.silo-reader-notecard {
   .silo-player-seek {
     height: 44px;
   }
-  .silo-reader .silo-reader-btn {
+  :is(.silo-reader, .silo-original) .silo-reader-btn {
     min-height: 44px;
   }
 }
@@ -2673,7 +2673,7 @@ div.silo-reader-notecard {
   .silo-panehead .silo-icon-btn-sm::after {
     content: "";
     position: absolute;
-    inset: -6px 0;
+    inset: -8px 0;
   }
   /* The drawn box stays 20px tall; the hit area reaches 44px. */
   .silo-collection-trigger {
