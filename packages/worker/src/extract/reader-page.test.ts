@@ -82,7 +82,7 @@ describe('plain static article fast path', () => {
 
   it.each([
     '<table><tr><td>Cell</td></tr></table>',
-    '<p title="a &lt; b">Content</p>',
+    '<p title="a < b">Content</p>',
     '<pre>\n\nIndented\ncode</pre>',
     '<main><details><summary>Notes</summary><p>Examples</details></main>',
     '<address>Author</address><ol type=A><li>First<li>Second</ol>',

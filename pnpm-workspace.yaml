@@ -48,7 +48,7 @@ catalog:
   "@types/jsdom": 30.0.0
   pg-boss: 12.34.0
   "@modelcontextprotocol/sdk": 1.32.0
-  hono: 4.13.16
+  hono: 4.13.26
   "@hono/node-server": 2.1.6
   cmdk: 1.1.1
   yaml: 2.9.1
@@ -61,5 +61,7 @@ patchedDependencies:
   # The static Reader skips redundant removal checks and reuses compiled DOM selectors.
   defuddle@0.19.6: patches/defuddle@0.19.6.patch
   linkedom@0.18.14: patches/linkedom@0.18.14.patch
+  # cheerio's css-select 5 reads isTag and its siblings from domutils; version 4 dropped them.
+  domutils@4.1.0: patches/domutils@4.1.0.patch
   # node-gyp streams downloaded Node headers into tar 8.
   node-gyp@13.0.1: patches/node-gyp@13.0.1.patch
