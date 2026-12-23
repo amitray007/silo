@@ -1,0 +1,161 @@
+/* Shared phone rules. Imported last, so they win ties with the desktop surfaces. */
+@media (max-width: 640px) {
+  .silo-menu-sheet-layer,
+  .silo-modal-layer {
+    top: var(--silo-chat-viewport-top, 0px);
+    bottom: auto;
+    height: var(--silo-chat-viewport-height, 100%);
+  }
+  .silo-menu-sheet-layer {
+    position: fixed;
+    inset-inline: 0;
+    z-index: 65;
+    display: flex;
+    align-items: flex-end;
+  }
+  .silo-menu-scrim {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    background: var(--scrim);
+    backdrop-filter: var(--scrim-blur);
+    -webkit-backdrop-filter: var(--scrim-blur);
+  }
+  .silo-menu-sheet-layer > .silo-sheet {
+    position: relative;
+    inset: auto;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    max-height: calc(var(--silo-chat-viewport-height, 100dvh) * 0.88);
+    margin: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    border-radius: 20px 20px 0 0;
+    padding: 0 var(--s2) calc(var(--s2) + env(safe-area-inset-bottom, 0px));
+    opacity: 1;
+    transform: none;
+    transition: transform 200ms var(--ease-drawer);
+    animation: siloSheetIn 0.24s var(--ease-drawer);
+  }
+  .silo-menu-sheet-layer > .silo-sheet[data-closing="true"] {
+    opacity: 1;
+    transform: translateY(100%);
+    transition: transform 200ms var(--ease-drawer);
+  }
+  .silo-menu-sheet-layer[data-closing="true"] > .silo-menu-scrim {
+    opacity: 0;
+    transition: opacity 200ms ease-in;
+  }
+  .silo-menu-grab {
+    display: block;
+    flex: none;
+    width: 36px;
+    height: 4px;
+    border-radius: 4px;
+    background: var(--line-2);
+    margin: var(--s2) auto;
+  }
+  .silo-sheet-bar {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--s2);
+    min-height: 48px;
+    background: var(--bg2);
+  }
+  .silo-sheet-bar > :first-child {
+    flex: 1;
+    min-width: 0;
+  }
+  /* The bar draws one full-width rule under a link heading; the heading's own stops at Close. */
+  .silo-sheet-bar:has(.silo-menu-heading) {
+    border-bottom: 0.5px solid var(--line);
+    margin-bottom: var(--s1);
+  }
+  .silo-sheet-bar .silo-menu-heading {
+    border: 0;
+    margin: 0;
+    padding: var(--s1) var(--s3) var(--s2);
+  }
+  /* Focus lands on the sheet for screen readers; a ring around all of it adds nothing. */
+  .silo-sheet:focus-visible,
+  .silo-modal-panel:focus-visible {
+    outline: none;
+  }
+  .silo-sheet-title {
+    margin: 0;
+    padding: 0 var(--s3);
+    font-size: 16px;
+    font-weight: 600;
+  }
+  .silo-sheet-close {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 999px;
+    background: none;
+    color: var(--mut);
+  }
+  .silo-sheet .silo-menu-item {
+    height: auto;
+    min-height: 48px;
+  }
+  .silo-sheet .silo-menu-item:active,
+  .silo-sheet-close:active {
+    background: var(--hov);
+  }
+
+  /* Dialog title and submit row stay on screen while the fields scroll under the keyboard. */
+  .silo-modal-panel-sheet > .silo-dialog-content {
+    padding: 0 var(--s5);
+  }
+  .silo-modal-panel-sheet > .silo-dialog-content:not(:has(.silo-modal-footer)) {
+    padding-bottom: var(--s5);
+  }
+  .silo-modal-panel-sheet .silo-dialog-content .silo-modal-header,
+  .silo-modal-panel-sheet .silo-dialog-content .silo-modal-footer {
+    position: sticky;
+    z-index: 2;
+    background: var(--bg2);
+  }
+  .silo-modal-panel-sheet .silo-dialog-content .silo-modal-header {
+    top: 0;
+    padding: var(--s2) 0;
+  }
+  .silo-modal-panel-sheet .silo-dialog-content .silo-modal-header .silo-settings-close {
+    position: static;
+  }
+  .silo-modal-panel-sheet .silo-dialog-content .silo-modal-footer {
+    bottom: 0;
+    margin: 0;
+    padding: var(--s3) 0 var(--s4);
+  }
+}
+
+/* iOS zooms the page when a focused field is under 16px. */
+@media (max-width: 640px), (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    /* biome-ignore lint/complexity/noImportantStyles: must beat every component's field size. */
+    font-size: 16px !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .silo-menu-sheet-layer > .silo-sheet,
+  .silo-menu-sheet-layer > .silo-sheet[data-closing="true"],
+  .silo-menu-sheet-layer[data-closing="true"] > .silo-menu-scrim {
+    animation: none;
+    transition: none;
+  }
+}

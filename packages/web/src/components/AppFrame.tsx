@@ -114,8 +114,7 @@ function trapDrawerTab(event: KeyboardEvent, nav: HTMLElement | null) {
 }
 
 export function AppFrame() {
-  const frameRef = useRef<HTMLDivElement>(null);
-  useChatViewport(frameRef);
+  useChatViewport();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(initialCollapsed);
   const drawerWasOpen = useRef(false);
@@ -267,7 +266,7 @@ export function AppFrame() {
         <SidebarControlContext.Provider value={sidebarControl}>
           <HoverPreviewProvider>
             <RowMenuProvider>
-              <div ref={frameRef} className="silo-frame" data-collapsed={collapsed}>
+              <div className="silo-frame" data-collapsed={collapsed}>
                 <div className="silo-band">
                   <button
                     type="button"

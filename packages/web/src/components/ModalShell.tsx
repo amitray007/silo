@@ -1,5 +1,8 @@
 import { type CSSProperties, type ReactNode, useEffect, useRef } from 'react';
+import { layoutMedia } from '../lib/breakpoints';
+import { useOverlayHistory } from '../lib/overlayHistory';
 import { useEscapeLayer } from '../lib/useEscapeLayer';
+import { useSheetDrag } from '../lib/useSheetDrag';
 
 /**
  * Tracks whether the user's most recent interaction was via keyboard, so
@@ -137,6 +140,10 @@ export function ModalShell({
   }, [focusPanel]);
 
   useEscapeLayer(true, onClose);
+  const phone = matchMedia(layoutMedia.phone).matches;
+  const draggable = phone && variant === 'sheet';
+  useOverlayHistory(phone && !closing, onClose);
+  useSheetDrag(panelRef, { enabled: draggable && !closing, onClose });
 
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: scrim dismiss is pointer-only convenience — Escape (handled by the document listener above) is the keyboard-equivalent close path, matching v3.
@@ -171,6 +178,7 @@ export function ModalShell({
           { '--modal-width': `${width}px`, '--modal-height': maxHeight ?? '100%' } as CSSProperties
         }
       >
+        {draggable && <div className="silo-menu-grab" />}
         {variant === 'settings' ? children : <div className="silo-dialog-content">{children}</div>}
       </div>
     </div>

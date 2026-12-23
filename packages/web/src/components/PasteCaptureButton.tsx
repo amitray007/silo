@@ -97,7 +97,7 @@ export function PasteCaptureButton({ tags }: { tags?: string[] }) {
         <ReaderIcon name="plus" />
       </button>
       {/* The portal escapes a narrow list column, which would clip the popover. */}
-      <RowPopover anchor={anchor} onDismiss={closePopover}>
+      <RowPopover anchor={anchor} onDismiss={closePopover} sheet={false}>
         <MenuPresence>
           {open && (
             <div

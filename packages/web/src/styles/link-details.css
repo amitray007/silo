@@ -563,41 +563,6 @@
   z-index: 38;
 }
 @media (max-width: 640px) {
-  .silo-menu-sheet-layer {
-    position: fixed;
-    inset: 0;
-    z-index: 65;
-    display: flex;
-    align-items: flex-end;
-  }
-  .silo-menu-scrim {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    border: 0;
-    background: var(--scrim);
-    backdrop-filter: var(--scrim-blur);
-    -webkit-backdrop-filter: var(--scrim-blur);
-  }
-  .silo-menu-sheet-layer > .silo-menu-surface {
-    position: relative;
-    inset: auto;
-    width: 100%;
-    max-height: 85dvh;
-    overflow: auto;
-    border-radius: 20px 20px 0 0;
-    padding: 8px 8px calc(22px + env(safe-area-inset-bottom, 0px));
-    animation: siloSheetIn 0.24s var(--ease-drawer);
-  }
-  .silo-menu-grab {
-    display: block;
-    width: 36px;
-    height: 4px;
-    border-radius: 4px;
-    background: var(--line-2);
-    margin: 2px auto 8px;
-  }
   .silo-menu-heading {
     padding: 4px 12px 10px;
   }
@@ -634,7 +599,6 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .silo-menu-sheet-layer > .silo-menu-surface,
   .silo-menu-item {
     animation: none;
     transition: none;

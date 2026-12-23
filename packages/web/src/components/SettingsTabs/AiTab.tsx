@@ -385,7 +385,7 @@ function ProviderRow({
                 <ReaderIcon name="more" size={16} />
               </button>
               {menuOpen && (
-                <RowPopover anchor={moreRef.current} onDismiss={closeMenu}>
+                <RowPopover anchor={moreRef.current} onDismiss={closeMenu} sheet={false}>
                   <MenuSurface
                     className="silo-row-menu silo-ai-provider-menu"
                     label={`More actions for ${name}`}

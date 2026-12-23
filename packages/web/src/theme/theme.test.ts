@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import html from '../../index.html?raw';
 import {
   applyThemeToDocument,
   persistTheme,
@@ -179,5 +180,33 @@ describe('theme switch transitions', () => {
     vi.advanceTimersByTime(16);
     expect(root.classList.contains('silo-theme-switching')).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('theme-color', () => {
+  const contents = () =>
+    [...document.querySelectorAll('meta[name="theme-color"]')].map((meta) =>
+      meta.getAttribute('content'),
+    );
+  beforeEach(() => {
+    document.head.innerHTML =
+      '<meta name="theme-color" content="x"><meta name="theme-color" content="y">';
+  });
+  afterEach(() => {
+    document.head.innerHTML = '';
+    document.documentElement.removeAttribute('data-theme');
+    localStorage.clear();
+  });
+
+  it.each([
+    ['dark', '#0a0a0a'],
+    ['light', '#fcfcfc'],
+  ] as const)('follows the %s theme, on apply and before first paint', (theme, color) => {
+    applyThemeToDocument(theme);
+    expect(contents()).toEqual([color, color]);
+    for (const meta of document.querySelectorAll('meta')) meta.setAttribute('content', 'x');
+    localStorage.setItem(THEME_STORAGE_KEY, theme);
+    new Function(/<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? '')();
+    expect(contents()).toEqual([color, color]);
   });
 });
