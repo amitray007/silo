@@ -143,15 +143,7 @@ function CreateTokenForm() {
           }}
         >
           <code
-            style={{
-              flex: 1,
-              minWidth: 0,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-              fontSize: 'var(--text-sm)',
-              color: 'var(--ink)',
-            }}
+            className="silo-copy-code"
           >
             {created.token}
           </code>

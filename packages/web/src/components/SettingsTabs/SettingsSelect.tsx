@@ -8,7 +8,9 @@ import {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { layoutMedia, useMediaQuery } from '../../lib/breakpoints';
 import { useEscapeLayer } from '../../lib/useEscapeLayer';
+import { PhoneSheet } from '../PhoneSheet';
 import { Skeleton } from '../Skeleton';
 
 export type SettingsSelectOption<V extends string | number> = {
@@ -175,6 +177,23 @@ function OptionButton<V extends string | number>({
   );
 }
 
+/** A desktop menu closes on a press outside; the phone sheet has its own scrim. */
+function useCloseOnOutsidePress(
+  active: boolean,
+  inside: RefObject<HTMLElement | null>[],
+  close: () => void,
+) {
+  useEffect(() => {
+    if (!active) return;
+    function onPointerDown(event: PointerEvent) {
+      const target = event.target as Node;
+      if (!inside.some((ref) => ref.current?.contains(target))) close();
+    }
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  });
+}
+
 /** The Settings dropdown (listbox popover) shared by settings controls. */
 export function SettingsSelect<V extends string | number>({
   ariaLabel,
@@ -211,7 +230,9 @@ export function SettingsSelect<V extends string | number>({
   const options = groups.flatMap((g) => g.options);
   const current = options.find((o) => o.value === value);
   const expanded = open && !disabled;
-  const place = useFloatingPlace(expanded && floating, triggerRef);
+  const phone = useMediaQuery(layoutMedia.phone);
+  const anchored = floating && !phone;
+  const place = useFloatingPlace(expanded && anchored, triggerRef);
   const active = Math.min(activeIndex, options.length - 1);
 
   function close() {
@@ -229,25 +250,14 @@ export function SettingsSelect<V extends string | number>({
     setOpen(true);
   }
 
-  useEscapeLayer(expanded, close);
+  useEscapeLayer(expanded && !phone, close);
 
   useEffect(() => {
-    if (expanded && (!floating || place))
+    if (expanded && (!anchored || place))
       listboxRef.current?.querySelectorAll<HTMLElement>('[role="option"]')[active]?.focus();
-  }, [expanded, active, floating, place]);
+  }, [expanded, active, anchored, place]);
 
-  useEffect(() => {
-    if (!open) return;
-
-    function onPointerDown(event: PointerEvent) {
-      const target = event.target as Node;
-      if (!rootRef.current?.contains(target) && !listboxRef.current?.contains(target))
-        setOpen(false);
-    }
-
-    document.addEventListener('pointerdown', onPointerDown);
-    return () => document.removeEventListener('pointerdown', onPointerDown);
-  }, [open]);
+  useCloseOnOutsidePress(open && !phone, [rootRef, listboxRef], () => setOpen(false));
 
   function typeAhead(key: string) {
     const state = typed.current;
@@ -309,10 +319,10 @@ export function SettingsSelect<V extends string | number>({
       role="listbox"
       aria-label={ariaLabel}
       className="silo-settings-select-menu"
-      data-floating={floating || undefined}
-      data-reader-menu={floating || undefined}
+      data-floating={anchored || undefined}
+      data-reader-menu={anchored || undefined}
       aria-busy={loading || undefined}
-      style={menuStyle(floating, place)}
+      style={menuStyle(anchored, place)}
       onKeyDown={onMenuKeyDown}
     >
       {groups.map((group) =>
@@ -356,7 +366,15 @@ export function SettingsSelect<V extends string | number>({
           <ChevronDownIcon />
         </span>
       </button>
-      {floating && menu ? createPortal(menu, document.body) : menu}
+      {phone && menu ? (
+        <PhoneSheet label={ariaLabel} className="silo-settings-select-sheet" onClose={close}>
+          {menu}
+        </PhoneSheet>
+      ) : anchored && menu ? (
+        createPortal(menu, document.body)
+      ) : (
+        menu
+      )}
     </span>
   );
 }

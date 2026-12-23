@@ -358,3 +358,46 @@ describe('SettingsModal', () => {
     });
   });
 });
+
+describe('SettingsModal on a phone', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', mockFetchRouter());
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 640px)',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const row = (name: RegExp) => screen.getByRole('button', { name });
+
+  it('lists the sections as buttons, not tabs', () => {
+    renderPage();
+    expect(screen.getByRole('navigation', { name: 'Settings sections' })).toBeDefined();
+    expect(screen.queryByRole('tab')).toBeNull();
+    expect(row(/^Plugins/).textContent).toContain('Choose the details');
+  });
+
+  it('opens a section, focuses its heading, and returns focus to the row', async () => {
+    renderPage();
+    fireEvent.click(row(/^Access/));
+    const heading = screen.getByRole('heading', { name: 'Access' });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Settings' }));
+    await waitFor(() => expect(document.activeElement).toBe(row(/^Access/)));
+    expect(screen.getByRole('heading', { name: 'Settings' })).toBeDefined();
+  });
+
+  it('Escape goes to the list first, then closes', () => {
+    renderPage();
+    fireEvent.click(row(/^Access/));
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.getByRole('heading', { name: 'Settings' })).toBeDefined();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull();
+  });
+});

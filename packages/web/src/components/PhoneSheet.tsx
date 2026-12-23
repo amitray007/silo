@@ -70,6 +70,8 @@ export function PhoneSheet({
       onClick={(event) => event.stopPropagation()}
       className="silo-menu-sheet-layer"
       data-closing={closing}
+      // The scrim belongs to the sheet: a surface below must not read it as an outside press.
+      data-reader-menu={closing ? undefined : true}
       aria-hidden={closing || undefined}
       inert={closing}
     >
