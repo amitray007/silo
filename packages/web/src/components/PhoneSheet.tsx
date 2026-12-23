@@ -1,6 +1,7 @@
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useOverlayHistory } from '../lib/overlayHistory';
+import { rememberOpener } from '../lib/sheetOpener';
 import { useEscapeLayer } from '../lib/useEscapeLayer';
 import { useSheetDrag } from '../lib/useSheetDrag';
 import { trapDialogTab } from './ModalShell';
@@ -14,6 +15,7 @@ function useSheetFocus(panelRef: RefObject<HTMLElement | null>, initialFocus: 'p
   const initial = useRef(initialFocus);
   useEffect(() => {
     const panel = panelRef.current;
+    if (panel && trigger) rememberOpener(panel, trigger);
     const first =
       initial.current === 'first' ? panel?.querySelector<HTMLElement>(FIRST_CONTROL) : undefined;
     (first ?? panel)?.focus({ preventScroll: true });

@@ -1,6 +1,7 @@
 import { type CSSProperties, type ReactNode, type RefObject, useEffect, useRef } from 'react';
 import { layoutMedia } from '../lib/breakpoints';
 import { useOverlayHistory } from '../lib/overlayHistory';
+import { openerBehind } from '../lib/sheetOpener';
 import { useEscapeLayer } from '../lib/useEscapeLayer';
 import { useSheetDrag } from '../lib/useSheetDrag';
 
@@ -115,6 +116,8 @@ export function ModalShell({
   useEffect(() => {
     ensureModalityListeners();
     triggerRef.current = document.activeElement;
+    // Opened from a phone sheet, such as a row's menu: that sheet is gone when this closes.
+    const behind = openerBehind(document.activeElement);
     // Snapshot the modality that OPENED the modal — restore-on-close is only
     // for keyboard users (see the tracker above). A mouse-opened modal
     // restoring focus just paints a `:focus-visible` ring on the clicked
@@ -133,8 +136,9 @@ export function ModalShell({
       // Touch paints no focus ring, so a phone always returns focus.
       const touch = matchMedia(layoutMedia.phone).matches;
       if (!touch && !openedViaKeyboard) return;
-      const trigger = triggerRef.current;
-      if (trigger instanceof HTMLElement && document.contains(trigger)) {
+      const own = triggerRef.current;
+      const trigger = own?.isConnected ? own : behind;
+      if (trigger instanceof HTMLElement && trigger.isConnected) {
         trigger.focus({ preventScroll: touch });
       }
     };

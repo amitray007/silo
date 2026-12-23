@@ -1,7 +1,9 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { layoutMedia } from '../lib/breakpoints';
 import { ModalShell } from './ModalShell';
+import { PhoneSheet } from './PhoneSheet';
 
 /** The scrim is the `role="dialog"` panel's parent — walking up one level from the panel gets it without a separate query. */
 function scrimOf(panel: HTMLElement): HTMLElement {
@@ -117,12 +119,54 @@ it('dismisses only when the press and click both target the backdrop', () => {
   expect(close).toHaveBeenCalledOnce();
 });
 
-it('on a phone, returns focus to a trigger that was tapped', () => {
+function MenuThenDialog() {
+  const [open, setOpen] = useState<'menu' | 'dialog'>();
+  return (
+    <>
+      <button type="button" onClick={() => setOpen('menu')}>
+        row
+      </button>
+      {open === 'menu' && (
+        <PhoneSheet label="Row menu" onClose={() => setOpen(undefined)}>
+          <button type="button" onClick={() => setOpen('dialog')}>
+            Edit
+          </button>
+        </PhoneSheet>
+      )}
+      {open === 'dialog' && (
+        <ModalShell width={400} ariaLabel="Edit" onClose={() => setOpen(undefined)}>
+          body
+        </ModalShell>
+      )}
+    </>
+  );
+}
+
+function phoneMedia() {
   const media = window.matchMedia;
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...media(query),
     matches: query === layoutMedia.phone,
   }));
+}
+
+it('on a phone, a dialog opened from a menu sheet returns focus to what opened the menu', () => {
+  phoneMedia();
+  render(<MenuThenDialog />);
+  const row = screen.getByRole('button', { name: 'row' });
+  row.focus();
+  fireEvent.click(row);
+  const edit = screen.getByRole('button', { name: 'Edit' });
+  edit.focus();
+  fireEvent.click(edit);
+  fireEvent.keyDown(screen.getByRole('dialog', { name: 'Edit' }), { key: 'Escape' });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(row);
+  vi.mocked(window.matchMedia).mockRestore();
+});
+
+it('on a phone, returns focus to a trigger that was tapped', () => {
+  phoneMedia();
   const trigger = document.createElement('button');
   document.body.append(trigger);
   trigger.focus();
