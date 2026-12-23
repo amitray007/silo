@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ReaderProse } from './ReaderProse';
 
@@ -122,5 +122,21 @@ describe('Reader image viewer', () => {
     expect(image.style.transform).not.toContain('scale(1)');
     pointer('pointermove', 2, 690, 400);
     expect(offset()).toBeCloseTo(pinched - 10, 5);
+  });
+});
+
+describe('Reader image viewer on a phone', () => {
+  it('closes on Back', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 640px)',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    const { images } = show();
+    fireEvent.click(images[0] as HTMLImageElement);
+    expect(screen.getByRole('dialog')).toBeDefined();
+    act(() => window.history.back());
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    vi.unstubAllGlobals();
   });
 });

@@ -2565,29 +2565,32 @@ div.silo-reader-notecard {
   text-underline-offset: 2px;
 }
 
-/* Touch fit: 40px hit areas on phones and coarse pointers. Hit areas grow; the look stays. */
-@media (max-width: 640px), (pointer: coarse) {
+/* Touch fit: 44px hit areas on phones and coarse pointers. Hit areas grow; the look stays. */
+@media (max-width: 644px), (pointer: coarse) {
   .silo-reader-head .silo-reader-iconbtn {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
   }
   .silo-reader-segment button::before {
     content: "";
     position: absolute;
-    inset: -7px -1px;
+    inset: min(0px, calc((100% - 44px) / 2)) 0;
   }
   .silo-player-button,
   .silo-player-speed {
-    height: 40px;
+    height: 44px;
   }
   .silo-player-button {
-    width: 40px;
+    width: 44px;
   }
   .silo-player-speed {
-    min-width: 40px;
+    min-width: 44px;
   }
   .silo-player-seek {
-    height: 40px;
+    height: 44px;
+  }
+  .silo-reader .silo-reader-btn {
+    min-height: 44px;
   }
 }
 /* A finger has no hover, so the volume track never opens. */
@@ -2601,7 +2604,7 @@ div.silo-reader-notecard {
   pointer-events: none;
 }
 
-/* Chapter timestamps in a YouTube description: the link grows a 40px hit area, not its text. */
+/* Chapter timestamps in a YouTube description: the link grows its hit area, not its text. */
 @media (max-width: 640px), (pointer: coarse) {
   .silo-reader a[href*="youtube.com/watch"][href*="t="] {
     position: relative;
@@ -2609,7 +2612,8 @@ div.silo-reader-notecard {
   .silo-reader a[href*="youtube.com/watch"][href*="t="]::before {
     content: "";
     position: absolute;
-    inset: -7px -6px;
+    /* Chapters sit on consecutive lines, so the area stops near the line pitch. */
+    inset: -4px -6px;
   }
 }
 
@@ -2714,5 +2718,27 @@ div.silo-reader-notecard {
   }
   .silo-row-wrap .silo-row-actions[data-feed="true"] {
     top: 0;
+  }
+}
+
+/* The reader head at phone widths: five 44px buttons and the segment leave no room for gaps. */
+@media (max-width: 420px) {
+  .silo-reader-head {
+    gap: 0;
+    padding: 0 4px;
+  }
+  .silo-reader-head .silo-reader-tools {
+    gap: 0;
+  }
+}
+@media (max-width: 640px) {
+  .silo-original-card {
+    overscroll-behavior: contain;
+  }
+}
+/* Small phones: the player bar drops the total time so every control fits. */
+@media (max-width: 359px) {
+  .silo-player-length {
+    display: none;
   }
 }

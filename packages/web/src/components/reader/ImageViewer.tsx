@@ -8,6 +8,7 @@ import {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { layoutMedia, useMediaQuery } from '../../lib/breakpoints';
 import {
   actualScale,
   clampView,
@@ -20,6 +21,7 @@ import {
   type View,
   zoomAt,
 } from '../../lib/imageZoom';
+import { useOverlayHistory } from '../../lib/overlayHistory';
 import { trapDialogTab } from '../ModalShell';
 import { ReaderIcon } from './ReaderIcon';
 
@@ -336,6 +338,8 @@ export function ImageViewer({
   const zoom = (factor: number) =>
     setView((latest) => zoomAt(latest, latest.scale * factor, { x: 0, y: 0 }, fitted, stage, max));
   const reset = () => setView(FIT);
+  const phone = useMediaQuery(layoutMedia.phone);
+  useOverlayHistory(phone, onClose);
   useViewerKeys(dialogRef, { close: onClose, step, zoom, reset });
   useWheelZoom(stageRef, geometry, setView, setGesture);
   const pointer = usePointerGestures(stageRef, geometry, view, setView, setGesture, onClose);

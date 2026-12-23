@@ -807,18 +807,21 @@ button.silo-note-text {
 @media (max-width: 640px) {
   .silo-meta-tag,
   .silo-meta-add {
-    min-height: 40px;
+    min-height: 44px;
   }
-  .silo-meta-tag button {
-    width: 40px;
-    height: 40px;
-    opacity: 1;
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .silo-meta-tag,
+  .silo-meta-add,
+  button.silo-note-text {
+    min-height: 44px;
   }
   .silo-meta-tag a {
-    min-height: 40px;
-  }
-  button.silo-note-text {
-    min-height: 40px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
   }
 }
 
@@ -1054,17 +1057,12 @@ button.silo-note-text {
   }
 }
 
-/* Touch: the remove control is 32px wide, with 4px more of hit area past the chip, so 40px in all. */
+/* Touch: the remove control is a full 44px; the chip clips anything drawn past it. */
 @media not ((hover: hover) and (pointer: fine)) {
   .silo-meta-tag button {
-    position: relative;
-    width: 32px;
+    width: 44px;
+    height: 44px;
     margin-left: 0;
-  }
-  .silo-meta-tag button::before {
-    content: "";
-    position: absolute;
-    inset: 0 -4px;
   }
 }
 /* No keyboard on a touch screen: the menu shows no shortcut hints and no pre-picked row. */

@@ -943,6 +943,7 @@
   padding: 2px 6px;
 }
 .silo-reader-prose pre {
+  overscroll-behavior-x: contain;
   padding: 14px 16px;
   background: var(--hov);
   border: 0;
@@ -976,6 +977,7 @@
 }
 .silo-reader-table {
   max-width: 100%;
+  overscroll-behavior-x: contain;
   overflow-x: auto;
 }
 .silo-reader-prose table {
@@ -1661,6 +1663,33 @@
   text-align: center;
   color: rgb(255 255 255 / 0.72);
   pointer-events: none;
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .silo-viewer {
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+      env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  }
+  .silo-viewer-bar {
+    top: env(safe-area-inset-top, 0px);
+    inset-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+    padding-inline: 12px 8px;
+  }
+  .silo-viewer-button,
+  .silo-viewer-zoom {
+    height: 44px;
+  }
+  .silo-viewer-button {
+    width: 44px;
+  }
+  .silo-viewer-nav[data-side="previous"] {
+    left: calc(8px + env(safe-area-inset-left, 0px));
+  }
+  .silo-viewer-nav[data-side="next"] {
+    right: calc(8px + env(safe-area-inset-right, 0px));
+  }
+  .silo-viewer-caption {
+    bottom: env(safe-area-inset-bottom, 0px);
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .silo-viewer-stage img {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router';
 import type { LinkCard } from '../../../api/hooks';
+import { isHoverCapable } from '../../../lib/pointer';
 import { relativeTimeFromNow } from '../../../lib/relativeTime';
 import { siteName } from '../../../lib/url';
 import { Chip } from '../../Chip';
@@ -36,7 +37,7 @@ function pillLabel(title: string, domain: string | null): string {
 }
 
 /**
- * An inline citation: favicon and the link text. Hovering or focusing it opens a card with the
+ * An inline citation: favicon and the link text. Mouse hover or keyboard focus opens a card with the
  * site, the saved date and the title; the card stays open while the pointer is over it, and
  * Escape or scrolling closes it. The card is never focusable, so it cannot trap focus. `card` is
  * the saved link's cached data; an external link shows its host and the link text instead.
@@ -78,9 +79,14 @@ export function CitationPill({
   }, [isOpen, close]);
   useEffect(() => cancelClose, [cancelClose]);
   const events = {
-    onMouseEnter: (event: React.MouseEvent<HTMLElement>) => open(event.currentTarget),
+    // A tap emulates both: only a real hover or a keyboard focus may open the card.
+    onMouseEnter: (event: React.MouseEvent<HTMLElement>) => {
+      if (isHoverCapable()) open(event.currentTarget);
+    },
     onMouseLeave: closeSoon,
-    onFocus: (event: React.FocusEvent<HTMLElement>) => open(event.currentTarget),
+    onFocus: (event: React.FocusEvent<HTMLElement>) => {
+      if (event.currentTarget.matches(':focus-visible')) open(event.currentTarget);
+    },
     onBlur: close,
     onKeyDown: (event: React.KeyboardEvent) => {
       if (event.key === 'Escape' && place) {

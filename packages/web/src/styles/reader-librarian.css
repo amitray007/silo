@@ -313,10 +313,12 @@ body:has(.silo-reader-dock[data-chat="true"]) .silo-continue {
 }
 /* A long code line scrolls inside its panel; the fade says there is more to the right. */
 .silo-chat-answer [data-streamdown="code-block-body"] {
+  overscroll-behavior-x: contain;
   scrollbar-width: thin;
 }
 /* Streamdown tables and code: plain Oat styling, since its own classes are Tailwind. */
 .silo-chat-answer [data-streamdown="table-wrapper"] {
+  overscroll-behavior-x: contain;
   overflow-x: auto;
   margin-block: 4px;
 }
@@ -398,6 +400,7 @@ body:has(.silo-reader-dock[data-chat="true"]) .silo-continue {
   display: none;
 }
 .silo-chat-answer [data-streamdown="mermaid"] {
+  overscroll-behavior: contain;
   max-height: min(70vh, 32rem);
   overflow: auto;
   padding: 12px;
@@ -421,6 +424,7 @@ body:has(.silo-reader-dock[data-chat="true"]) .silo-continue {
   font-size: 1.05em;
 }
 .silo-chat-answer .katex-display {
+  overscroll-behavior-x: contain;
   margin: 8px 0;
   overflow: auto hidden;
 }
@@ -1159,6 +1163,8 @@ body:has(.silo-reader-dock[data-chat="true"]) .silo-continue {
   --chip: 32px;
   --field-pad: 14px;
   display: grid;
+  /* The textarea's intrinsic width must not widen the column past a narrow dock. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 .silo-composer-field {
@@ -1254,6 +1260,7 @@ body:has(.silo-reader-dock[data-chat="true"]) .silo-continue {
   }
 }
 .silo-composer-chips {
+  overscroll-behavior-x: contain;
   display: flex;
   gap: 6px;
   /* Room for the 2px focus ring and its offset inside the scroll area. */
@@ -1932,14 +1939,14 @@ button.silo-reasoning-head[aria-expanded="true"] svg {
   }
 }
 
-/* Touch: controls reach 40px (docs/rules/web-react.md). */
-@media (max-width: 640px), (pointer: coarse) {
+/* Touch: controls reach 44px (docs/rules/web-react.md). */
+@media (max-width: 644px), (pointer: coarse) {
   .silo-composer textarea {
     font-size: 16px;
   }
   .silo-panehead .silo-reader-iconbtn {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
   }
   /* Small pills keep their look; an invisible layer takes the finger. */
   .silo-sources-btn,
@@ -1949,54 +1956,57 @@ button.silo-reasoning-head[aria-expanded="true"] svg {
   }
   .silo-sources-btn::before,
   button.silo-reasoning-head::before,
-  .silo-chat-jump::before,
+  .silo-chat-jump::before {
+    content: "";
+    position: absolute;
+    inset: min(0px, calc((100% - 44px) / 2));
+  }
+  /* The answer's actions start right under Sources, so its area grows upward only. */
+  .silo-sources-btn::before {
+    inset: calc(100% - 44px) 0 0;
+  }
+  /* A citation reaches its line's pitch and no further: the next line may hold another one. */
   .silo-chat-assistant a.silo-cite::before {
     content: "";
     position: absolute;
-    inset: -6px 0;
-  }
-  button.silo-reasoning-head::before {
-    inset: -8px 0;
-  }
-  .silo-chat-assistant a.silo-cite::before {
-    inset: -10px -2px;
+    inset: -3px -2px;
   }
   .silo-chat-actions {
-    min-height: 40px;
+    min-height: 44px;
   }
   .silo-chat-actions .silo-reader-iconbtn {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
   }
   .silo-composer {
-    --send: 40px;
-    --chip: 40px;
+    --send: 44px;
+    --chip: 44px;
   }
   .silo-composer-chips button,
   .silo-selection-answer footer button,
   .silo-chat-approval button {
-    min-height: 40px;
+    min-height: 44px;
   }
   .silo-chat .silo-reader-iconbtn,
   .silo-selection-answer .silo-reader-iconbtn {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
   }
   .silo-chat-title {
-    height: 40px;
+    height: 44px;
   }
   .silo-chat-history.silo-menu-surface {
-    top: 52px;
+    top: 56px;
   }
   .silo-chat-history-pick {
-    height: 40px;
-    padding-right: 48px;
+    height: 44px;
+    padding-right: 52px;
   }
   .silo-chat-history-del {
     top: 0;
     right: 0;
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
     opacity: 1;
   }
   .silo-chat-history li:is(:hover, :focus-within) time {
@@ -2012,32 +2022,32 @@ button.silo-reasoning-head[aria-expanded="true"] svg {
   }
   .silo-chat-history-confirm button {
     flex: 1;
-    height: 40px;
+    height: 44px;
   }
 }
 
-/* Touch: the page's controls reach 40px too. */
-@media (max-width: 640px), (pointer: coarse) {
+/* Touch: the page's controls reach 44px too. */
+@media (max-width: 644px), (pointer: coarse) {
   .silo-chat-item .silo-row-actions {
     top: 50%;
     translate: 0 -50%;
   }
   .silo-chat-item .silo-row-actions .silo-reader-iconbtn,
   .silo-chatpage-back {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
   }
   .silo-chatpage-article {
-    height: 40px;
+    height: 44px;
   }
 }
 /* On a phone the title needs the room; the article link keeps its arrow. */
-@media (max-width: 640px) {
+@media (max-width: 644px) {
   .silo-chatpage-article > span {
     display: none;
   }
   .silo-chatpage-article {
-    width: 40px;
+    width: 44px;
     justify-content: center;
     padding: 0;
   }
