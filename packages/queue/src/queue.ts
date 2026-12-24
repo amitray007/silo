@@ -39,6 +39,10 @@ import { fromDrizzle, PgBoss } from 'pg-boss';
 export const ENRICH_LINK_QUEUE = 'enrich-link';
 export const READER_FROM_PAGE_QUEUE = 'reader-from-page';
 export const CLEANUP_PAGE_SNAPSHOTS_QUEUE = 'cleanup-page-snapshots';
+export const ENRICH_SOURCE_RETRY_QUEUE = 'enrich-source-retry';
+
+/** The wait before each source retry; the list length is the retry cap. */
+const SOURCE_RETRY_DELAYS_SECONDS = [15 * 60, 60 * 60, 3 * 60 * 60];
 
 /** Where a job lands after exhausting `retryLimit` on the main queue. */
 export const ENRICH_LINK_DLQ = 'enrich-link-dlq';
@@ -104,6 +108,7 @@ export function createBoss(): PgBoss {
  */
 export async function ensureEnrichLinkQueue(boss: PgBoss): Promise<void> {
   await ensureReaderFromPageQueue(boss);
+  await ensureEnrichSourceRetryQueue(boss);
   await boss.createQueue(ENRICH_LINK_DLQ);
   await boss.createQueue(ENRICH_LINK_QUEUE, ENRICH_LINK_QUEUE_OPTIONS);
 }
@@ -244,4 +249,24 @@ export async function ensureReaderFromPageQueue(boss: PgBoss): Promise<void> {
     retryLimit: 3,
     retryBackoff: true,
   });
+}
+
+export async function ensureEnrichSourceRetryQueue(boss: PgBoss): Promise<void> {
+  // `short` allows one queued job per singletonKey, and lets a running retry queue the next.
+  await boss.createQueue(ENRICH_SOURCE_RETRY_QUEUE, { policy: 'short', retryBackoff: true });
+}
+
+/** Queue source retry number `attempt` (from 1) for a link; past the cap it does nothing. */
+export async function enqueueSourceRetry(
+  boss: PgBoss,
+  linkId: string,
+  attempt: number,
+): Promise<void> {
+  const startAfter = SOURCE_RETRY_DELAYS_SECONDS[attempt - 1];
+  if (startAfter === undefined) return;
+  await boss.send(
+    ENRICH_SOURCE_RETRY_QUEUE,
+    { linkId, attempt },
+    { singletonKey: linkId, startAfter },
+  );
 }

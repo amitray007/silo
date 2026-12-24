@@ -24,9 +24,11 @@ import {
 } from '@silo/queue';
 import { prepareAiAtStartup } from './ai/startup.js';
 import { closeBrowserReader } from './browser/reader.js';
+import { enrichLinkRetryingSource } from './enrich.js';
 import { runEnrichJob } from './enrich-job.js';
 import { closeReaderPool, prewarmReaderPool } from './extract/reader-worker.js';
 import { registerScheduledJobs } from './jobs/index.js';
+import { queueSourceRetry } from './jobs/source-retry.js';
 
 /** Local per-node worker slots (plan: "the worker" — not yet horizontally tuned). */
 const LOCAL_CONCURRENCY = 5;
@@ -93,6 +95,7 @@ export async function startWorker(): Promise<WorkerHandle> {
   // process.
   await registerScheduledJobs(boss);
 
+  const enrich = enrichLinkRetryingSource((linkId) => queueSourceRetry(boss, linkId, 1));
   await boss.work<unknown>(
     ENRICH_LINK_QUEUE,
     {
@@ -107,7 +110,7 @@ export async function startWorker(): Promise<WorkerHandle> {
       if (!job) {
         return;
       }
-      await runEnrichJob(job.data);
+      await runEnrichJob(job.data, enrich);
     },
   );
 

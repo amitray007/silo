@@ -5,7 +5,7 @@ import { FULL_TEXT_THRESHOLD, READER_VERSION } from '../capture.js';
 import { type EnrichTrigger, enqueueEnrichment } from './enqueue.js';
 import type { Link } from './links.js';
 
-import { sourceDataSchema } from './source-data.js';
+import { type SourceData, sourceDataSchema } from './source-data.js';
 import { stripNuls } from './strip-nuls.js';
 
 /**
@@ -278,6 +278,18 @@ export async function recordEnrichment(
     .returning();
 
   return updated ?? null;
+}
+
+/**
+ * Write only a live link's per-source data, for a source fetch that runs apart
+ * from a capture. Status, title, text and attempt counters stay as they are.
+ */
+export async function recordSourceData(linkId: string, captured: SourceData): Promise<void> {
+  const sourceData = sourceDataSchema.parse(stripNuls(captured));
+  await db
+    .update(links)
+    .set({ sourceData, sourceKind: sourceData.kind })
+    .where(and(sql`${links.deletedAt} is null`, eq(links.id, linkId)));
 }
 
 /** Capture statuses a retry is valid from. `partial`/`bare` are the plan's

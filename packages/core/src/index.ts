@@ -208,6 +208,7 @@ export {
   enrichFieldSchema,
   enrichmentResultSchema,
   recordEnrichment,
+  recordSourceData,
   requestEnrich,
   requestRetry,
   settleGiveUp,

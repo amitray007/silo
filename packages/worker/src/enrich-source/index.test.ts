@@ -1,5 +1,5 @@
 import { SETTINGS_DEFAULTS } from '@silo/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { SafeFetchResult } from '../fetch/safe-fetch.js';
 import { enrichSource } from './index.js';
 
@@ -39,6 +39,41 @@ describe('enrichSource', () => {
       channel: 'Rick Astley',
       thumbnailUrl: 'https://img.youtube.com/vi/dQw4w9WgXcQ/hqdefault.jpg',
     });
+  });
+
+  it.each([
+    ['github', 'https://github.com/vercel/next.js', 403, 1],
+    ['github', 'https://github.com/vercel/next.js', 429, 1],
+    ['github', 'https://github.com/vercel/next.js', 404, 0],
+    ['twitter', 'https://x.com/elonmusk/status/1', 429, 1],
+    ['twitter', 'https://x.com/elonmusk/status/1', 500, 0],
+  ] as const)('%s answering %s reports rate limited %#', async (kind, url, status, times) => {
+    const onRateLimited = vi.fn();
+    const result = await enrichSource(kind, url, {
+      fetchFn: () => Promise.resolve({ ok: false, reason: 'http-error', status }),
+      onRateLimited,
+    });
+    expect(result).toBeUndefined();
+    expect(onRateLimited).toHaveBeenCalledTimes(times);
+  });
+
+  it('does not report rate limited when the FxEmbed fallback call answers', async () => {
+    const onRateLimited = vi.fn();
+    const tweet = { text: 'hello', author: { screen_name: 'a', name: 'A' } };
+    const result = await enrichSource('twitter', 'https://x.com/a/status/1', {
+      fetchFn: (url) =>
+        Promise.resolve(
+          url.includes('/thread/')
+            ? { ok: false, reason: 'http-error', status: 429 }
+            : okResult({
+                code: 200,
+                tweet: { ...tweet, likes: 1, replies: 1, retweets: 1, quotes: 1, bookmarks: 1 },
+              }),
+        ),
+      onRateLimited,
+    });
+    expect(result).toMatchObject({ kind: 'twitter', text: 'hello' });
+    expect(onRateLimited).not.toHaveBeenCalled();
   });
 
   it('resolves undefined for a plain link sourceKind (no enricher to run)', async () => {

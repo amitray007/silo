@@ -44,6 +44,8 @@ import { enrichYouTube } from './youtube.js';
 /** Injectable seam for testing — defaults to the real `safeFetch`. */
 export interface EnrichSourceDeps {
   fetchFn: (url: string) => Promise<SafeFetchResult>;
+  /** Called when a source's rate limit left this pass with no data. */
+  onRateLimited?: (() => void) | undefined;
 }
 
 const defaultDeps: EnrichSourceDeps = { fetchFn: safeFetch };
@@ -60,6 +62,8 @@ type PluginKind = Exclude<ReturnType<typeof detectSource>['kind'], 'link'>;
 /** One registered plugin: how to run it once dispatched. */
 interface PluginDescriptor {
   kind: PluginKind;
+  /** The HTTP statuses this source's API uses to say "rate limited". */
+  rateLimitStatuses?: readonly number[];
   enrich: (
     detected: ReturnType<typeof detectSource>,
     fetchFn: EnrichSourceDeps['fetchFn'],
@@ -81,6 +85,7 @@ const PLUGINS: readonly PluginDescriptor[] = [
   },
   {
     kind: 'github',
+    rateLimitStatuses: [403, 429],
     enrich: (detected, fetchFn) => {
       if (detected.kind !== 'github') throw new Error('registry/detected kind mismatch');
       // GitHub's API requires a non-empty User-Agent on every request —
@@ -101,6 +106,7 @@ const PLUGINS: readonly PluginDescriptor[] = [
   },
   {
     kind: 'twitter',
+    rateLimitStatuses: [429],
     enrich: (detected, fetchFn) => {
       if (detected.kind !== 'twitter') throw new Error('registry/detected kind mismatch');
       // FxEmbed (api.fxtwitter.com) — see twitter.ts's own doc comment for
@@ -132,6 +138,21 @@ if (unregistered.length > 0) {
       `have no settings key. registry=[${[...REGISTRY_KINDS].join(', ')}] ` +
       `settings=[${[...SETTINGS_PLUGIN_KEYS].join(', ')}]`,
   );
+}
+
+async function runPlugin(
+  plugin: PluginDescriptor,
+  detected: ReturnType<typeof detectSource>,
+  { fetchFn, onRateLimited }: EnrichSourceDeps,
+): Promise<SourceData | undefined> {
+  let limited = false;
+  const data = await plugin.enrich(detected, async (url) => {
+    const result = await fetchFn(url);
+    if (!result.ok && plugin.rateLimitStatuses?.includes(result.status ?? 0)) limited = true;
+    return result;
+  });
+  if (data === undefined && limited) onRateLimited?.();
+  return data;
 }
 
 /**
@@ -186,7 +207,7 @@ export async function enrichSource(
       return undefined;
     }
 
-    return await plugin.enrich(detected, deps.fetchFn);
+    return await runPlugin(plugin, detected, deps);
   } catch {
     // Defense in depth: even though every enricher above is itself
     // contracted to never throw, a genuinely unexpected error here (e.g. a

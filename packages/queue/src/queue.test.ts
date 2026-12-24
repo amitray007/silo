@@ -149,6 +149,19 @@ describeIfPg('transactional enqueue (integration)', () => {
     }
   });
 
+  it('stores one delayed source retry per link, and none past the cap', async () => {
+    const linkId = '00000000-0000-4000-8000-000000000001';
+    await queueMod.enqueueSourceRetry(boss, linkId, 1);
+    await queueMod.enqueueSourceRetry(boss, linkId, 1);
+    await queueMod.enqueueSourceRetry(boss, '00000000-0000-4000-8000-000000000002', 4);
+    const jobs = await inspectPool.query(
+      `select singleton_key, start_after > now() + interval '14 minutes' as delayed
+       from pgboss.job where name = $1`,
+      [queueMod.ENRICH_SOURCE_RETRY_QUEUE],
+    );
+    expect(jobs.rows).toEqual([{ singleton_key: linkId, delayed: true }]);
+  });
+
   it('createLink enqueues exactly one enrich-link job for the new link', async () => {
     const link = await core.createLink({ url: 'https://example.com/enq', sourceKind: 'link' });
     expect(await activeJobCount(link.id)).toBe(1);

@@ -67,7 +67,10 @@ export interface EnrichLinkDeps {
     sourceKind: string,
     url: string,
     enabledPlugins?: SettingsMap['plugins'],
+    onRateLimited?: () => void,
   ) => Promise<SourceData | undefined>;
+  /** Queues a later source-only fetch for a rate-limited full capture. Must not throw. */
+  retrySource?: (linkId: string) => Promise<void>;
   /**
    * Reads the CURRENT `plugins` toggle map (plan 017 — "enforce the toggle").
    * Defaults to the real `core.getSetting`; tests inject a stub so a toggle
@@ -98,8 +101,8 @@ const defaultDeps: EnrichLinkDeps = {
   // no reason to override the fetcher), so this closes over the default and
   // forwards only `enabledPlugins` in the 3rd slot `enrichSource` actually
   // expects it in.
-  enrichSource: (sourceKind, url, enabledPlugins) =>
-    enrichSource(sourceKind, url, undefined, enabledPlugins),
+  enrichSource: (sourceKind, url, enabledPlugins, onRateLimited) =>
+    enrichSource(sourceKind, url, { fetchFn: safeFetch, onRateLimited }, enabledPlugins),
   getPluginsSetting: () => getSetting('plugins'),
   runXPostTitle: (post, abortSignal) => runAiFeature(xPostTitle, post, { abortSignal }),
 };
@@ -246,7 +249,7 @@ type TwitterData = Extract<SourceData, { kind: 'twitter' }>;
  * stored thread of an unchanged X post, and the stored YouTube fields the new
  * answer lacks.
  */
-function keepStoredSourceFields(
+export function keepStoredSourceFields(
   stored: SourceData | undefined,
   fresh: SourceData | undefined,
 ): SourceData | undefined {
@@ -401,7 +404,36 @@ export async function enrichLink(
     await enrichSelectedFields(link, plan, deps);
     return;
   }
-  await enrichFullLink(link, deps, job);
+  await enrichThenRetrySource(link, deps, job);
+}
+
+/** `enrichLink` with a rate-limited source queued for another try. */
+export function enrichLinkRetryingSource(
+  retrySource: NonNullable<EnrichLinkDeps['retrySource']>,
+): typeof enrichLink {
+  return (linkId, deps = defaultDeps, job) => enrichLink(linkId, { ...deps, retrySource }, job);
+}
+
+/** The retry is queued after the capture is recorded, so it never races that write. */
+async function enrichThenRetrySource(
+  link: LinkSummaryWithTags,
+  deps: EnrichLinkDeps,
+  job: EnrichJobData | undefined,
+): Promise<void> {
+  let rateLimited = false;
+  const onRateLimited = () => {
+    rateLimited = true;
+  };
+  await enrichFullLink(
+    link,
+    {
+      ...deps,
+      enrichSource: (sourceKind, url, plugins) =>
+        deps.enrichSource(sourceKind, url, plugins, onRateLimited),
+    },
+    job,
+  );
+  if (rateLimited) await deps.retrySource?.(link.id);
 }
 
 async function enrichFeedMedia(link: LinkSummaryWithTags): Promise<void> {
@@ -558,7 +590,7 @@ type NarrowLink = Pick<
 >;
 type EnrichPlan = NonNullable<ReturnType<typeof planEnrich>>;
 
-function storedSource(link: NarrowLink): SourceData | undefined {
+export function storedSource(link: Pick<NarrowLink, 'sourceData'>): SourceData | undefined {
   const parsed = sourceDataSchema.safeParse(link.sourceData);
   return parsed.success ? parsed.data : undefined;
 }
