@@ -229,12 +229,13 @@ export const links = pgTable(
   (table) => [
     // Dedup (plan R6): unique only among live rows, so a trashed/purged URL
     // frees the slot for a fresh save. A plain unique would forbid ever
-    // re-saving a URL sitting in trash.
+    // re-saving a URL sitting in trash. The three url indexes are on md5(), so
+    // that a long url fits; queries go through core's `whereCanonicalUrl`.
     uniqueIndex('links_canonical_url_library_unique_idx')
-      .on(table.canonicalUrl)
+      .on(sql`md5(${table.canonicalUrl})`)
       .where(sql`${table.deletedAt} is null and ${table.feedId} is null`),
     uniqueIndex('links_feed_canonical_url_live_unique_idx')
-      .on(table.feedId, table.canonicalUrl)
+      .on(table.feedId, sql`md5(${table.canonicalUrl})`)
       .where(sql`${table.deletedAt} is null and ${table.feedId} is not null`),
     index('links_feed_id_idx').on(table.feedId),
     index('links_saved_link_id_idx').on(table.savedLinkId),
@@ -242,7 +243,7 @@ export const links = pgTable(
       .on(table.createdAt.desc().nullsFirst(), table.id.desc().nullsFirst())
       .where(sql`${table.deletedAt} is null and ${table.feedId} is null`),
     index('links_canonical_url_library_idx')
-      .on(table.canonicalUrl)
+      .on(sql`md5(${table.canonicalUrl})`)
       .where(sql`${table.feedId} is null`),
     index('links_trash_order_idx')
       .on(table.deletedAt.desc().nullsFirst(), table.id.desc().nullsFirst())

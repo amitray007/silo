@@ -25,7 +25,13 @@ import {
 import { httpUrl } from './http-url.js';
 import { assertLibraryWrite } from './library-write.js';
 import { NEEDS_FULL_TEXT, snippetFromText } from './list-snippet.js';
-import { whereFeed, whereLibrary, whereLiveAnywhere, whereTrashedLibrary } from './live.js';
+import {
+  whereCanonicalUrl,
+  whereFeed,
+  whereLibrary,
+  whereLiveAnywhere,
+  whereTrashedLibrary,
+} from './live.js';
 import { mergeCaptureFields } from './merge-content.js';
 import {
   decodeListCursor,
@@ -319,7 +325,7 @@ function dedupQuery(exec: Executor, url: string) {
   return exec
     .select()
     .from(links)
-    .where(and(inArray(links.canonicalUrl, forms), sql`${links.feedId} is null`))
+    .where(and(whereCanonicalUrl(...forms), sql`${links.feedId} is null`))
     .orderBy(sql`${links.deletedAt} is null desc`, sql`${links.canonicalUrl} = ${exact} desc`)
     .limit(1);
 }
@@ -509,7 +515,7 @@ export async function findByCanonicalUrl(url: string): Promise<Link | null> {
   const [row] = await db
     .select()
     .from(links)
-    .where(whereLibrary(inArray(links.canonicalUrl, forms)))
+    .where(whereLibrary(whereCanonicalUrl(...forms)))
     .orderBy(sql`${links.canonicalUrl} = ${exact} desc`)
     .limit(1);
   return row ?? null;
@@ -1605,7 +1611,7 @@ export async function restore(id: string): Promise<RestoreResult> {
         const [liveCollision] = await tx
           .select()
           .from(links)
-          .where(whereLibrary(eq(links.canonicalUrl, trashedRow.canonicalUrl)))
+          .where(whereLibrary(whereCanonicalUrl(trashedRow.canonicalUrl)))
           .limit(1)
           .for('update');
         // Collider was trashed by a concurrent op before we looked it up — the
@@ -1704,7 +1710,7 @@ export async function createFeedPost(
     const [existing] = await tx
       .select()
       .from(links)
-      .where(whereFeed(input.feedId, eq(links.canonicalUrl, canonical)));
+      .where(whereFeed(input.feedId, whereCanonicalUrl(canonical)));
     return existing ?? null;
   };
   return executor ? write(executor) : db.transaction(write);

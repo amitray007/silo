@@ -1,8 +1,9 @@
 import { db, links } from '@silo/db';
-import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull, or, sql } from 'drizzle-orm';
 import { canonicalize } from '../links/canonicalize.js';
 import { enqueueEnrichment } from '../links/enqueue.js';
 import type { Link, Tx } from '../links/executor.js';
+import { whereCanonicalUrl } from '../links/live.js';
 import { bestCaptureStatus, mergeCaptureFields } from '../links/merge-content.js';
 
 const SAVE_SOURCE = { user: 'web', agent: 'mcp' } as const;
@@ -80,8 +81,8 @@ function whereSameAsPost(post: Link) {
   const { canonical: page } = canonicalize(post.url);
   const { canonical: entry } = canonicalize(post.url, { keepFragment: true });
   return or(
-    inArray(links.canonicalUrl, [post.canonicalUrl, entry]),
-    and(eq(links.canonicalUrl, page), eq(links.url, post.url)),
+    whereCanonicalUrl(post.canonicalUrl, entry),
+    and(whereCanonicalUrl(page), eq(links.url, post.url)),
   );
 }
 

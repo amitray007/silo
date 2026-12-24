@@ -260,6 +260,13 @@
       "when": 1798129194666,
       "tag": "0036_schemeless_url_repair",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1798130738907,
+      "tag": "0037_canonical_url_hash_indexes",
+      "breakpoints": true
     }
   ]
 }

@@ -3048,4 +3048,15 @@ describeIfPg('links operations (integration)', () => {
 
     expect((await ops.getById(liveId))?.notes).toBe('edited meanwhile');
   });
+
+  it('saves, dedups and finds a url too long for a plain btree entry', async () => {
+    const token = Array.from({ length: 140 }, () => randomUUID()).join('');
+    const url = `https://example.com/signed?token=${token}`;
+
+    const first = await ops.createLink({ url, sourceKind: 'link' });
+    const again = await ops.createLink({ url, sourceKind: 'link' });
+
+    expect(again.id).toBe(first.id);
+    expect((await ops.findByCanonicalUrl(url))?.id).toBe(first.id);
+  });
 });
