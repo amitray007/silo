@@ -45,6 +45,8 @@ type Entry = {
   title: string;
   /** The stored messages are in the chat (or the chat is new and has none to load). */
   hydrated: boolean;
+  /** When the messages last changed here; stored reads from before then are out of date. */
+  settledAt?: number;
   used?: number;
 };
 
@@ -107,16 +109,60 @@ function adopt(slot: Slot, entry: Entry, id: string) {
   if (slot.active === null) slot.select(id);
 }
 
+/** An Allow or Deny that did not get through: ask again. */
+function reopenApprovals(messages: UIMessage[]): UIMessage[] {
+  return messages.map((message, index) => {
+    if (index !== messages.length - 1) return message;
+    const parts = message.parts.map((part) => {
+      if (!('toolCallId' in part) || part.state !== 'approval-responded') return part;
+      const { approved: _approved, reason: _reason, ...approval } = part.approval;
+      return { ...part, state: 'approval-requested', approval } as (typeof message.parts)[number];
+    });
+    return { ...message, parts };
+  });
+}
+
+/** What a reader can see differ between two copies of a message. */
+function visibleContent(message: UIMessage | undefined): string {
+  return JSON.stringify([
+    message?.id,
+    message?.parts.map((part) => [
+      part.type,
+      'text' in part ? part.text : undefined,
+      'toolCallId' in part ? part.state : undefined,
+    ]),
+  ]);
+}
+
+/** A stored read that only lags: an answer still being written or stopped here is not in it yet. */
+function isBehind(stored: UIMessage[], shown: UIMessage[]): boolean {
+  const last = stored.at(-1);
+  return !last || shown.slice(0, -1).some((message) => message.id === last.id);
+}
+
+/** Whether the server kept the question that a failed send carried. */
+async function wasPosted(chat: Chat<UIMessage>, chatId: string): Promise<boolean> {
+  const sent = chat.messages.findLast((message) => message.role === 'user')?.id;
+  if (chat.messages.at(-1)?.id !== sent) return true;
+  const stored = await librarianApi.get(chatId).catch(() => undefined);
+  return !!stored?.messages.some((message) => message.id === sent);
+}
+
 /** A chat on its own `Chat`, its transport posting to the chat's id once the server row exists. */
 function newEntry(client: QueryClient, id: string | null): Entry {
   const chatId = { current: id };
-  const chat = new Chat({
+  let entry: Entry;
+  const chat: Chat<UIMessage> = new Chat({
+    onError: () => {
+      chat.messages = reopenApprovals(chat.messages);
+    },
     sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
     onData: (part) => {
       if (part.type === 'data-chat-title')
         void client.invalidateQueries({ queryKey: ['librarian'] });
     },
     onFinish: ({ message }) => {
+      entry.settledAt = Date.now();
       if (message.parts.some((part) => toolName(part) && WRITE_TRACES[toolName(part) ?? ''])) {
         for (const key of [
           'links',
@@ -156,7 +202,8 @@ function newEntry(client: QueryClient, id: string | null): Entry {
       },
     }),
   });
-  return { chat, chatId, title: 'New chat', hydrated: id === null };
+  entry = { chat, chatId, title: 'New chat', hydrated: id === null };
+  return entry;
 }
 function entryFor(client: QueryClient, id: string): Entry {
   const cached = chats.get(id);
@@ -246,7 +293,10 @@ async function sendEntryTurn(
     await recoverRejectedTurn(target, previous, createdId);
     return 'unknown_action' as const;
   }
+  const lost = !!chat.error && !(await wasPosted(chat, chatId.current));
+  if (lost) chat.messages = previous;
   if (createdId && custom) publish(createdId);
+  return lost ? ('not_posted' as const) : undefined;
 }
 
 /**
@@ -289,16 +339,18 @@ function useEntryChat({
     const data = detail.data;
     if (!data || data.chat.id !== chatId.current) return;
     entry.title = data.chat.title;
-    if (
-      !entry.hydrated ||
-      ((state.status === 'ready' || state.status === 'error') &&
-        data.messages.length > chat.messages.length)
-    ) {
+    const newer =
+      (state.status === 'ready' || state.status === 'error') &&
+      detail.dataUpdatedAt >= (entry.settledAt ?? 0) &&
+      !isBehind(data.messages, chat.messages) &&
+      visibleContent(data.messages.at(-1)) !== visibleContent(chat.messages.at(-1));
+    if (!entry.hydrated || newer) {
       chat.messages = data.messages;
+      chat.clearError();
       entry.hydrated = true;
       rerender();
     }
-  }, [detail.data, chat, chatId, entry, state.status]);
+  }, [detail.data, detail.dataUpdatedAt, chat, chatId, entry, state.status]);
   const title =
     detail.data && detail.data.chat.id === chatId.current ? detail.data.chat.title : entry.title;
   const loading = !listError && !detail.error && (resolved === undefined || !entry.hydrated);
@@ -313,7 +365,8 @@ function useEntryChat({
     action?: string,
     passage?: { quote: string; paragraph: number },
   ) {
-    if (!text.trim() || pendingApproval || busy || loading || listError || detail.error) return;
+    if (!text.trim() || pendingApproval || busy || loading || listError || detail.error)
+      return 'not_posted' as const;
     setFailedEntry(null);
     setSelectionError(null);
     setCreatingEntry(entry);
@@ -332,6 +385,7 @@ function useEntryChat({
       );
     } catch {
       setFailedEntry(entry);
+      return 'not_posted' as const;
     } finally {
       setCreatingEntry((current) => (current === entry ? null : current));
     }
@@ -357,6 +411,7 @@ function useEntryChat({
       chat.messages = (
         await librarianApi.selectVersion(chatId.current, last.id, versionId)
       ).messages;
+      entry.settledAt = Date.now();
     } catch (error) {
       setFailedEntry(entry);
       setSelectionError({

@@ -316,10 +316,10 @@ export function ChatThread({
     setPassage(undefined);
     if (!action) setInput('');
     void Promise.resolve(sent).then((result) => {
-      if (result !== 'unknown_action') return;
+      if (!result) return;
       if (!action) setInput((current) => current || input);
       setPassage((current) => current ?? passage);
-      field.current?.focus();
+      if (result === 'unknown_action') field.current?.focus();
     });
   };
   const panel = (
