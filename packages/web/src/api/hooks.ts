@@ -1465,6 +1465,9 @@ export function useUpdateSettings() {
     onError: (_error, patch) => queue.settle(patch),
     onSuccess: (settings, patch) => {
       queue.settle(patch, settings);
+      if ('trashPurgeDays' in patch) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.counts() });
+      }
       if ('linkCleaning' in patch) {
         void queryClient.invalidateQueries({
           predicate: (query) => query.queryKey[0] !== queryKeys.settings()[0],

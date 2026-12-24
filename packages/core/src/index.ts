@@ -310,7 +310,7 @@ export { getPreviewImageFields } from './links/preview-image.js';
 // comment for the batching/termination argument. Scheduling (pg-boss) is a
 // later increment; this is the callable query.
 export type { PurgeTrashOptions } from './links/purge.js';
-export { PURGE_WINDOW_DAYS, purgeTrash } from './links/purge.js';
+export { getPurgeWindowDays, PURGE_WINDOW_DAYS, purgeTrash } from './links/purge.js';
 export { clearReaderPrefs, patchReaderPrefs } from './links/reader-prefs.js';
 export type {
   LibraryReadingPosition,
