@@ -88,7 +88,7 @@ describeIfPg('findStrandedEnriching (integration)', () => {
   });
 
   describe('attempt cap', () => {
-    it('excludes a row whose enrich_attempts has reached ENRICH_ATTEMPT_CAP; a row below the cap is still returned', async () => {
+    it('returns a capped row with its attempts, so the sweep can give up on it', async () => {
       const { ENRICH_ATTEMPT_CAP } = await import('./enrichment.js');
       const capped = await insertEnrichingLink(
         'https://example.com/capped-enriching',
@@ -104,8 +104,8 @@ describeIfPg('findStrandedEnriching (integration)', () => {
       const result = await sweepOps.findStrandedEnriching({ staleMinutes: 15 });
 
       const ids = result.map((r) => r.id);
-      expect(ids).not.toContain(capped.id);
       expect(ids).toContain(belowCap.id);
+      expect(result.find((row) => row.id === capped.id)?.attempts).toBe(ENRICH_ATTEMPT_CAP);
     });
   });
 

@@ -911,6 +911,28 @@ describeIfPg('enrichment operations (integration)', () => {
     });
   });
 
+  describe('NUL characters', () => {
+    it('are removed from every captured string before the write', async () => {
+      const link = await linksOps.createLink({ url: 'https://ex.com/nul', sourceKind: 'link' });
+      const updated = await enrichmentOps.recordEnrichment(link.id, {
+        title: 'Ti\0tle',
+        text: 'Bo\0dy',
+        status: 'partial',
+        sourceData: {
+          kind: 'youtube',
+          channel: 'Chan\0nel',
+          keywords: ['a\0b'],
+          thumbnailUrl: 'https://img.test/a.jpg',
+        },
+      });
+      expect(updated).toMatchObject({
+        title: 'Title',
+        extractedText: 'Body',
+        sourceData: { channel: 'Channel', keywords: ['ab'] },
+      });
+    });
+  });
+
   describe('enrichJobSchema', () => {
     it('accepts a full payload', async () => {
       const { enrichJobSchema } = await import('./enqueue.js');
@@ -949,7 +971,7 @@ describeIfPg('enrichment operations (integration)', () => {
       expect(twice?.enrichAttempts).toBe(2);
     });
 
-    it('requestRetry resets enrich_attempts to 0', async () => {
+    it('requestRetry spends one attempt; requestEnrich resets the count', async () => {
       const created = await linksOps.createLink({
         url: 'https://example.com/enrich-attempts-reset',
         sourceKind: 'link',
@@ -961,8 +983,8 @@ describeIfPg('enrichment operations (integration)', () => {
 
       const retried = await enrichmentOps.requestRetry(created.id);
 
-      expect(retried?.enrichAttempts).toBe(0);
-      const fetched = await linksOps.getById(created.id);
+      expect(retried?.enrichAttempts).toBe(3);
+      const fetched = await enrichmentOps.requestEnrich(created.id);
       expect(fetched?.enrichAttempts).toBe(0);
     });
   });

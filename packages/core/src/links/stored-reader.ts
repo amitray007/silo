@@ -2,6 +2,7 @@ import { db, links } from '@silo/db';
 import { type AnyColumn, and, eq, ne, or, type SQL, sql } from 'drizzle-orm';
 import { READER_VERSION, type ReaderContent, readerContentSchema } from '../capture.js';
 import { FIELD_MAX } from './enrichment.js';
+import { stripNuls } from './strip-nuls.js';
 
 export type ReaderExtraction =
   | {
@@ -53,11 +54,12 @@ export async function getStoredReader(id: string): Promise<StoredReader | undefi
 /** Atomic predicates preserve a current Reader even if capture and refresh overlap. */
 export async function recordReader(
   id: string,
-  result: ReaderExtraction,
+  extraction: ReaderExtraction,
   fetchedAt: Date,
   explicitRefresh = false,
   uploadAt?: Date,
 ): Promise<StoredReader | null> {
+  const result = stripNuls(extraction);
   if (result.status === 'fetch_failed') return null;
   const parsed = result.status === 'reader' ? readerContentSchema.safeParse(result.reader) : null;
   if (parsed && !parsed.success) {

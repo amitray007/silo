@@ -92,6 +92,13 @@ describeIfPg('stored Reader (Postgres)', () => {
     });
   });
 
+  it('removes NUL characters from the Reader and its text', async () => {
+    const { core } = harness.mod();
+    const link = await saved('nul');
+    await core.recordReader(link.id, read('Bo\0dy', '<p>Bo\0dy</p>'), new Date());
+    expect(await raw(link.id)).toMatchObject({ extractedText: 'Body', contentHtml: '<p>Body</p>' });
+  });
+
   it('serves old extension versions and excludes them from backfill', async () => {
     const {
       core,

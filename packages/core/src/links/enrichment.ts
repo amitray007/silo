@@ -1,11 +1,12 @@
 import { db, links } from '@silo/db';
-import { and, eq, ne, sql } from 'drizzle-orm';
+import { and, eq, gte, ne, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { FULL_TEXT_THRESHOLD, READER_VERSION } from '../capture.js';
 import { type EnrichTrigger, enqueueEnrichment } from './enqueue.js';
 import type { Link } from './links.js';
 
 import { sourceDataSchema } from './source-data.js';
+import { stripNuls } from './strip-nuls.js';
 
 /**
  * Terminal capture-status values an enrichment result can land on (plan
@@ -176,9 +177,10 @@ function clampToMax(value: string | undefined, max: number): string | undefined 
  */
 export async function recordEnrichment(
   linkId: string,
-  result: EnrichmentResult,
+  captured: EnrichmentResult,
   run?: EnrichmentRun,
 ): Promise<Link | null> {
+  const result = stripNuls(captured);
   // Clamp every string field to its ceiling BEFORE validating, so an
   // over-limit value (e.g. TS docs' base64 data: URI og:image) is truncated
   // rather than throwing a ZodError and stranding the link at `enriching`.
@@ -299,9 +301,8 @@ const RETRYABLE_STATUSES = ['partial', 'bare', 'enriching'] as const;
  * re-fetch. The any-live predicate spans library and feed posts and excludes trash.
  * Returns `null` if `linkId` doesn't exist, is trashed, or is already `full`.
  *
- * Also resets `enrich_attempts` to 0 (plan R3, U3): a re-kick is a fresh
- * start that gets the full `ENRICH_ATTEMPT_CAP` budget again, not whatever
- * count a prior failing streak left behind.
+ * Counts as one more attempt, so a run that never records still reaches
+ * `ENRICH_ATTEMPT_CAP`.
  */
 export async function requestRetry(linkId: string): Promise<Link | null> {
   return resetToEnriching(linkId, 'sweep', RETRYABLE_STATUSES);
@@ -332,8 +333,9 @@ export async function requestEnrich(
 /**
  * Shared body of `requestRetry` and `requestEnrich`: read the live status
  * (row-locked, so the payload's `previousStatus` is the status this call
- * replaces), reset to `enriching` with a fresh attempt budget, and enqueue in
- * the same transaction. `allowed` limits which statuses may be reset.
+ * replaces), reset to `enriching`, and enqueue in the same transaction. An
+ * owner's full run gets a fresh attempt budget; a sweep spends one attempt.
+ * `allowed` limits which statuses may be reset.
  */
 async function resetToEnriching(
   linkId: string,
@@ -354,13 +356,14 @@ async function resetToEnriching(
       .for('update');
     if (!current || (allowed && !allowed.includes(current.captureStatus))) return null;
     const fields = mergeEnrichFields(current, options.fields);
+    const ownerAttempts = fields === null ? 0 : current.attempts;
     const [updated] = await tx
       .update(links)
       .set({
         captureStatus: 'enriching',
         enrichFields: fields,
         enrichRequestSeq: sql`${links.enrichRequestSeq} + 1`,
-        enrichAttempts: fields === null ? 0 : current.attempts,
+        enrichAttempts: trigger === 'sweep' ? current.attempts + 1 : ownerAttempts,
         enrichFloorStatus:
           current.captureStatus === 'enriching' ? current.floor : current.captureStatus,
       })
@@ -442,18 +445,18 @@ export async function settleGiveUp(linkId: string): Promise<Link | null> {
   const [updated] = await db
     .update(links)
     .set({
-      captureStatus: 'bare',
+      captureStatus: sql`coalesce(${links.enrichFloorStatus}, 'bare'::capture_status)`,
       enrichFloorStatus: null,
       title: sql`coalesce(${links.title}, ${row.url})`,
       siteName: sql`coalesce(${links.siteName}, ${domain ?? null})`,
     })
-    // `enriching` is excluded: an Enrich click that landed after the attempt was
-    // recorded has started a new run, and settling would overwrite it to `bare`.
+    // Below the cap, `enriching` is a new run from an Enrich click that landed
+    // after the attempt was recorded, so it must not be settled.
     .where(
       and(
         sql`${links.deletedAt} is null`,
         eq(links.id, linkId),
-        ne(links.captureStatus, 'enriching'),
+        or(ne(links.captureStatus, 'enriching'), gte(links.enrichAttempts, ENRICH_ATTEMPT_CAP)),
       ),
     )
     .returning();
