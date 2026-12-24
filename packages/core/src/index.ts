@@ -176,7 +176,7 @@ export {
 // URL canonicalization (U3): the normalize-url wrapper + dedup key used by
 // `createLink`/`findByCanonicalUrl`.
 export type { CanonicalizeResult } from './links/canonicalize.js';
-export { canonicalize } from './links/canonicalize.js';
+export { canonicalize, captureUrl, InvalidUrlError } from './links/canonicalize.js';
 export type { LinkCleaning, UrlCleaner } from './links/clean-url.js';
 export { cleanUrl, LINK_CLEANING_DEFAULTS, loadUrlCleaner } from './links/clean-url.js';
 // Source detection (source-data/rich-previews slice): pure URL -> source-kind

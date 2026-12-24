@@ -57,6 +57,36 @@ const ALLOWED_PROTOCOLS: ReadonlySet<string> = new Set(['http:', 'https:']);
  */
 const MAX_URL_LENGTH = 8192;
 
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+/** `example.com:8080` and `localhost:3000` also look like a scheme. */
+const HOST_WITH_PORT = /^([^/?#:]+\.[^/?#:]+|localhost):\d+(?=$|[/?#])/i;
+
+function withProtocol(url: string): string {
+  if (url.startsWith('//')) return `https:${url}`;
+  return SCHEME.test(url) && !HOST_WITH_PORT.test(url) ? url : `https://${url}`;
+}
+
+export class InvalidUrlError extends Error {
+  override name = 'InvalidUrlError';
+  constructor() {
+    super('Not a valid http(s) URL');
+  }
+}
+
+/**
+ * `raw` as a storable web address (trimmed, `https://` added when it has no
+ * scheme), or `null` when it is not an http(s) address of a dotted host,
+ * `localhost`, or an IP.
+ */
+export function captureUrl(raw: string): string | null {
+  const url = withProtocol(raw.trim());
+  if (!canonicalize(url).ok) return null;
+  const { hostname } = new URL(url);
+  const isHost =
+    hostname === 'localhost' || hostname.startsWith('[') || /[^.]\.[^.]/.test(hostname);
+  return isHost ? url : null;
+}
+
 export type CanonicalizeResult = {
   /**
    * The canonicalized URL on success, or the original `rawUrl` unchanged
@@ -93,12 +123,11 @@ export function canonicalize(rawUrl: string): CanonicalizeResult {
   }
 
   // Reject dangerous / non-web schemes at the boundary. Parse with the WHATWG
-  // URL first (after applying normalize-url's default-protocol behavior for
-  // scheme-less input like `example.com`).
-  const withProtocol = /^[a-z][a-z0-9+.-]*:/i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+  // URL first, with a protocol added for scheme-less input like `example.com`.
+  const url = withProtocol(rawUrl.trim());
   let protocol: string;
   try {
-    protocol = new URL(withProtocol).protocol;
+    protocol = new URL(url).protocol;
   } catch {
     return { canonical: rawUrl, ok: false };
   }
@@ -107,7 +136,7 @@ export function canonicalize(rawUrl: string): CanonicalizeResult {
   }
 
   try {
-    const canonical = normalizeUrl(rawUrl, {
+    const canonical = normalizeUrl(url, {
       defaultProtocol: 'https',
       forceHttps: true,
       stripHash: true,

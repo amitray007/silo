@@ -358,33 +358,6 @@ describeIfPg('links operations (integration)', () => {
     });
   });
 
-  describe('createLink — ok:false urls are never deduped', () => {
-    it('creates two separate rows for two saves of an unnormalizable/unsafe url', async () => {
-      const rawUrl = 'javascript:alert(1)';
-      const first = await ops.createLink({ url: rawUrl, sourceKind: 'link' });
-      const second = await ops.createLink({ url: rawUrl, sourceKind: 'link' });
-
-      expect(second.id).not.toBe(first.id);
-      // The raw, unmodified url is always preserved in `url` (the display
-      // column) regardless of `ok`.
-      expect(first.url).toBe(rawUrl);
-      expect(second.url).toBe(rawUrl);
-      // `canonical_url` is a pure internal dedup key for ok:false rows —
-      // documented policy disambiguates it (see links.ts createLink doc
-      // comment) so two undeduped rows never collide on the partial-unique
-      // index. It is never matched/looked-up, so its exact stored form is
-      // an implementation detail; assert only that it's never used to merge
-      // the two rows together (already covered by the id assertion above)
-      // and that it still starts with the raw url.
-      expect(first.canonicalUrl.startsWith(rawUrl)).toBe(true);
-      expect(second.canonicalUrl.startsWith(rawUrl)).toBe(true);
-      expect(first.canonicalUrl).not.toBe(second.canonicalUrl);
-
-      // findByCanonicalUrl must never match an ok:false url either.
-      expect(await ops.findByCanonicalUrl(rawUrl)).toBeNull();
-    });
-  });
-
   describe('trash round-trip', () => {
     it('softDelete hides from list/search; restore brings it back', async () => {
       const created = await ops.createLink({
@@ -756,22 +729,17 @@ describeIfPg('links operations (integration)', () => {
       expect(ids).not.toContain(unrelated.id);
     });
 
-    // `canonicalize()` (normalize-url/WHATWG URL) punycode/percent-encodes
-    // non-ASCII hosts and paths for any `ok: true` url, so a normal saved
-    // link never carries literal unicode bytes in `canonical_url` — the
-    // unicode-split fix is only observable end-to-end via the `ok: false`
-    // fallback path, which preserves the raw input verbatim (see
-    // `createLink`'s `storedCanonicalUrl` and the "ok:false urls are never
-    // deduped" tests above). A non-http(s) scheme forces `ok: false` while
-    // keeping the unicode text intact, which also exercises the `#unsafe-`
-    // stripping fix in the same test: the marker must not leak into search,
-    // and the raw unicode word before it must still be found.
-    it('finds an ok:false link by a unicode word in its raw url, and the #unsafe- marker never leaks (IDN split + fragment-strip fixes)', async () => {
+    // Rows saved before unparseable urls were rejected keep the raw text in
+    // `canonical_url` with an `#unsafe-` marker: the text is searchable, the marker is not.
+    it('finds such an older row by a unicode word, and the #unsafe- marker never leaks', async () => {
       const idnMatch = await ops.createLink({
-        url: 'ftp://bücher.example.de/kaffee',
+        url: 'https://example.com/older-row',
         title: 'an unrelated title',
         sourceKind: 'link',
       });
+      await rawDb.execute(
+        sql`update links set canonical_url = 'ftp://bücher.example.de/kaffee#unsafe-x' where id = ${idnMatch.id}`,
+      );
       const unrelated = await ops.createLink({
         url: 'https://example.com/idn-search-unrelated',
         title: 'a completely different link',
@@ -3020,5 +2988,19 @@ describeIfPg('links operations (integration)', () => {
     await ops.editLink(link.id, { title: 'Mine' });
     const edited = await ops.editLink(link.id, { title: '   ' });
     expect(edited).toMatchObject({ title: null, titleSource: 'page' });
+  });
+
+  it('stores a bare host with https:// and rejects input that is not a web address', async () => {
+    const link = await ops.createLink({ url: '  example.com/bare ', sourceKind: 'link' });
+    expect(link.url).toBe('https://example.com/bare');
+    for (const url of ['not a url', 'javascript:alert(1)', 'https://nodot', ''])
+      await expect(ops.createLink({ url, sourceKind: 'link' })).rejects.toThrow('http(s)');
+  });
+
+  it('replaces a stored url that does not parse when the link is saved again', async () => {
+    const link = await ops.createLink({ url: 'https://example.com/repair', sourceKind: 'link' });
+    await rawDb.execute(sql`update links set url = 'example.com/repair' where id = ${link.id}`);
+    const merged = await ops.createLink({ url: 'example.com/repair', sourceKind: 'link' });
+    expect(merged).toMatchObject({ id: link.id, url: 'https://example.com/repair' });
   });
 });

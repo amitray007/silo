@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import {
   db,
   highlights,
@@ -13,7 +12,7 @@ import { and, desc, eq, inArray, type SQL, sql } from 'drizzle-orm';
 import { READER_VERSION } from '../capture.js';
 import type { FeedEntry } from '../feeds/types.js';
 import { parseStoredReaderPrefs, type ReaderPrefs } from '../settings/reader.js';
-import { canonicalize } from './canonicalize.js';
+import { canonicalize, captureUrl, InvalidUrlError } from './canonicalize.js';
 import { detectSource } from './detect-source.js';
 import { enqueueEnrichment } from './enqueue.js';
 import type { Executor, Link, Tx } from './executor.js';
@@ -23,6 +22,7 @@ import {
   listHighlightsForLinks,
   moveHighlights,
 } from './highlights.js';
+import { httpUrl } from './http-url.js';
 import { assertLibraryWrite } from './library-write.js';
 import { NEEDS_FULL_TEXT, snippetFromText } from './list-snippet.js';
 import { whereFeed, whereLibrary, whereLiveAnywhere, whereTrashedLibrary } from './live.js';
@@ -192,6 +192,11 @@ function mergedTitleSource(existing: Link['titleSource'], title: string | undefi
   return title !== undefined ? 'user' : existing;
 }
 
+/** A stored url that no browser can open is replaced by the one being saved again. */
+function mergedUrl(existing: string, incoming: string): string {
+  return httpUrl(existing) ? existing : (captureUrl(incoming) ?? existing);
+}
+
 /**
  * Read-modify-write merge of `input` into the existing row `existing` (which
  * may be live OR trashed — a trashed match is revived by clearing
@@ -256,6 +261,7 @@ async function mergeIntoExisting(
     .update(links)
     .set({
       deletedAt: null,
+      url: mergedUrl(existing.url, input.url),
       ...(requestCapture
         ? { enrichFields: null, enrichRequestSeq: sql`${links.enrichRequestSeq} + 1` }
         : {}),
@@ -387,10 +393,8 @@ function resolveSource(input: CreateLinkInput): {
 
 /**
  * Create a link, or dedup-merge into an existing one (live or trashed) with the
- * same canonical url. Revives a trashed match. `ok:false` urls never dedup and
- * always insert fresh (their stored `canonical_url` is uniquely suffixed so two
- * intentionally-undeduped rows can't collide on the partial-unique index; the
- * suffix lives only in `canonical_url`, never in the displayed `url`).
+ * same canonical url. Revives a trashed match. The stored `url` is
+ * `captureUrl(input.url)`; input it rejects throws `InvalidUrlError`.
  *
  * Atomic: insert/merge + tag attach run in one transaction, so a failure never
  * leaves a live link with partial tags. The partial-unique index is the
@@ -409,33 +413,32 @@ function resolveSource(input: CreateLinkInput): {
  * queue's `stately` policy) means this never stacks a second job for the same
  * link.
  */
-export async function createLink(input: CreateLinkInput): Promise<Link> {
-  const { canonical, ok } = canonicalize(input.url);
+export async function createLink(request: CreateLinkInput): Promise<Link> {
+  const url = captureUrl(request.url);
+  if (!url) throw new InvalidUrlError();
+  const input = { ...request, url };
+  const { canonical } = canonicalize(url);
   const { sourceKind, sourceData: derivedSourceData } = resolveSource(input);
   const sourceData = input.sourceData
     ? sourceDataSchema.parse(input.sourceData)
     : sourceDataSchema.parse(derivedSourceData);
 
-  const storedCanonicalUrl = ok ? canonical : `${canonical}#unsafe-${randomUUID()}`;
-
   try {
     return await db.transaction(async (tx) => {
-      if (ok) {
-        const existing = await findExistingForDedup(tx, input.url);
-        if (existing) {
-          const merged = await mergeIntoExisting(tx, existing, input, sourceData, sourceKind, true);
-          await enqueueEnrichment(tx, merged.id, {
-            trigger: 'capture',
-            previousStatus: merged.captureStatus,
-          });
-          return merged;
-        }
+      const existing = await findExistingForDedup(tx, input.url);
+      if (existing) {
+        const merged = await mergeIntoExisting(tx, existing, input, sourceData, sourceKind, true);
+        await enqueueEnrichment(tx, merged.id, {
+          trigger: 'capture',
+          previousStatus: merged.captureStatus,
+        });
+        return merged;
       }
       const [inserted] = await tx
         .insert(links)
         .values({
           url: input.url,
-          canonicalUrl: storedCanonicalUrl,
+          canonicalUrl: canonical,
           title: input.title,
           // Unless the caller says otherwise, an explicit title is the owner's: enrichment keeps it.
           titleSource: input.titleSource ?? (input.title !== undefined ? 'user' : 'page'),
@@ -467,9 +470,8 @@ export async function createLink(input: CreateLinkInput): Promise<Link> {
     });
   } catch (error) {
     // TOCTOU: a concurrent writer won the race and took the live canonical slot.
-    // Only ok:true rows can collide (ok:false is uniquely suffixed). Retry once
-    // as a merge into the now-existing row.
-    if (!ok || !isUniqueViolation(error)) {
+    // Retry once as a merge into the now-existing row.
+    if (!isUniqueViolation(error)) {
       throw error;
     }
     return db.transaction(async (tx) => {

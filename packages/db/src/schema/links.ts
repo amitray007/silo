@@ -166,8 +166,7 @@ export const links = pgTable(
     // Before tokenizing, the URL is passed through `split_part(..., '#', 1)`
     // to drop everything from the first `#` onward. This strips ordinary URL
     // fragments AND — critically — the internal `#unsafe-<uuid>` dedup
-    // marker `core`'s `createLink` appends to `canonicalUrl` for `ok:false`
-    // URLs (see `@silo/core`'s `links.ts`, `storedCanonicalUrl`). Without
+    // marker that older rows with an unparseable URL carry. Without
     // this, that marker's `unsafe` stem and UUID hex chunks would become
     // real, searchable lexemes — `search('unsafe')` would match every
     // unsafe-flagged link, which is an internal implementation detail

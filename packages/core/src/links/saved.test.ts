@@ -42,7 +42,7 @@ describeIfPg('findSavedUrls (disposable Postgres)', () => {
 
   it('returns no matches for empty or unsafe input', async () => {
     const ops = harness.mod();
-    await ops.createLink({ url: 'javascript:alert(1)', sourceKind: 'link' });
+    await ops.createLink({ url: 'https://example.com/saved', sourceKind: 'link' });
     expect(await ops.findSavedUrls([])).toEqual([]);
     expect(await ops.findSavedUrls(['javascript:alert(1)', 'https://[bad'])).toEqual([]);
   });

@@ -127,6 +127,14 @@ describe('usePasteCapture', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it('leaves a pasted bare host alone', () => {
+    renderHost();
+    act(() => {
+      document.dispatchEvent(pasteEventWith('example.com/article'));
+    });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('does not hijack a paste into a real <input> — the field keeps the paste, no capture fires', () => {
     renderHost();
     const input = screen.getByPlaceholderText('a real input');

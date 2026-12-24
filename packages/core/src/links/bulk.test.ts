@@ -264,6 +264,11 @@ describeIfPg('bulk write + batch-read ops (integration, U3)', () => {
   });
 
   describe('captureMany', () => {
+    it('reports a fixed invalid_url reason for input that is not a web address', async () => {
+      const results = await ops.captureMany([{ url: 'not a url', sourceKind: 'link' }]);
+      expect(results).toEqual([{ url: 'not a url', ok: false, reason: 'invalid_url' }]);
+    });
+
     it('all-succeed: creates every link, reporting deduped:false for fresh urls', async () => {
       const results = await ops.captureMany([
         { url: 'https://example.com/bulk-capture-1', sourceKind: 'link' },

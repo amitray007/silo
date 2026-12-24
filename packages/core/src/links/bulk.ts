@@ -1,3 +1,4 @@
+import { InvalidUrlError } from './canonicalize.js';
 import { type EnrichOptions, requestEnrich } from './enrichment.js';
 import { FeedPostNotEditableError } from './library-write.js';
 import {
@@ -311,7 +312,12 @@ export async function captureMany(
       results.push({
         url: input.url,
         ok: false,
-        reason: error instanceof Error ? error.message : String(error),
+        reason:
+          error instanceof InvalidUrlError
+            ? 'invalid_url'
+            : error instanceof Error
+              ? error.message
+              : String(error),
       });
     }
   }
