@@ -64,6 +64,13 @@ export const ENRICH_LINK_QUEUE_OPTIONS = {
 } as const;
 
 /**
+ * Each job's group is its link, so a claim passes over the queued repeat of a running link.
+ * Without this, pg-boss picks that repeat, hits the one-active-per-key index, and returns
+ * nothing until its cached list of busy keys refreshes.
+ */
+export const ENRICH_LINK_WORK_OPTIONS = { batchSize: 1, groupConcurrency: 1 } as const;
+
+/**
  * Build a PgBoss instance for the `enrich-link` queue. Any process that needs
  * to send and/or work this queue calls this — the standalone `@silo/worker`
  * process (send + work), the `@silo/api` process (send only, the producer),
@@ -171,6 +178,7 @@ export function registerEnqueuer(boss: PgBoss): void {
       {
         ...ENRICH_LINK_QUEUE_OPTIONS,
         singletonKey: linkId,
+        group: { id: linkId },
         db: fromDrizzle(exec, sql),
       },
     );

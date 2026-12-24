@@ -18,6 +18,7 @@ export {
   ENRICH_LINK_DLQ,
   ENRICH_LINK_QUEUE,
   ENRICH_LINK_QUEUE_OPTIONS,
+  ENRICH_LINK_WORK_OPTIONS,
   ensureEnrichLinkQueue,
   ensureReaderFromPageQueue,
   logDlqDepth,

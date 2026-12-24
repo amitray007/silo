@@ -16,6 +16,7 @@ import type { FeedPollEnqueuer } from '@silo/core';
 import {
   createBoss,
   ENRICH_LINK_QUEUE,
+  ENRICH_LINK_WORK_OPTIONS,
   ensureEnrichLinkQueue,
   logDlqDepth,
   registerEnqueuer,
@@ -95,7 +96,7 @@ export async function startWorker(): Promise<WorkerHandle> {
   await boss.work<unknown>(
     ENRICH_LINK_QUEUE,
     {
-      batchSize: 1,
+      ...ENRICH_LINK_WORK_OPTIONS,
       localConcurrency: LOCAL_CONCURRENCY,
       pollingIntervalSeconds: ENRICH_POLL_SECONDS,
     },
