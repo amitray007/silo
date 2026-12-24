@@ -91,6 +91,11 @@ describeIfPg('source retry (integration)', () => {
     const tweet = {
       text: 'the post itself',
       author: { screen_name: 'sample_writer', name: 'Sample Writer' },
+      likes: 1,
+      retweets: 0,
+      replies: 0,
+      quotes: 0,
+      bookmarks: 0,
     };
 
     await retryMod.runSourceRetry(
