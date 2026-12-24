@@ -111,6 +111,12 @@ describe('resolveConnection', () => {
     expect(await resolveConnection({})).toEqual({ baseUrl: 'http://env.test', token: 'env-token' });
   });
 
+  it('drops trailing slashes from the server address', async () => {
+    expect((await resolveConnection({ baseUrl: 'https://silo.test/' })).baseUrl).toBe(
+      'https://silo.test',
+    );
+  });
+
   it('prefers flags over everything', async () => {
     await writeConfig({ baseUrl: 'http://file.test', token: 'file-token' });
     process.env.SILO_BASE_URL = 'http://env.test';

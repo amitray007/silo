@@ -140,7 +140,9 @@ export async function checkHealth(baseUrl: string): Promise<boolean> {
       method: 'GET',
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-    return response.ok;
+    if (!response.ok) return false;
+    const body = (await response.json()) as { ok?: unknown } | null;
+    return body?.ok === true;
   } catch {
     return false;
   }

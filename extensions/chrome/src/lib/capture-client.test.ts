@@ -160,6 +160,14 @@ describe('capture-client', () => {
     vi.mocked(fetch).mockRejectedValueOnce(new TypeError('Failed to fetch'));
     await expect(checkHealth('http://localhost:8787')).resolves.toBe(false);
   });
+
+  it('checkHealth rejects a 2xx reply that is not the silo health JSON', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response('<!doctype html>', { status: 200 }));
+    await expect(checkHealth('http://localhost:8787')).resolves.toBe(false);
+
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ hello: 'world' }));
+    await expect(checkHealth('http://localhost:8787')).resolves.toBe(false);
+  });
 });
 
 describe('editNote', () => {

@@ -78,5 +78,5 @@ export async function resolveConnection(flags: {
   const baseUrl =
     flags.baseUrl ?? process.env.SILO_BASE_URL ?? fileConfig.baseUrl ?? DEFAULT_BASE_URL;
   const token = flags.token ?? process.env.SILO_API_TOKEN ?? fileConfig.token;
-  return { baseUrl, token };
+  return { baseUrl: baseUrl.replace(/\/+$/, ''), token };
 }
