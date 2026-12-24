@@ -46,6 +46,7 @@ export {
 // design. `@silo/api` (authorization server) and `@silo/app`'s mcp-http
 // (resource server) both build against this one surface.
 export type {
+  AuthCodeCheck,
   ConnectedOAuthClient,
   IssuedOAuthTokens,
   OAuthCleanupCounts,
@@ -57,8 +58,8 @@ export {
   canonicalMcpResource,
   cleanupExpiredOAuth,
   clearExpiredSuccessors,
-  consumeAuthCode,
   createAuthCode,
+  exchangeAuthCode,
   generateOpaque,
   getOAuthClient,
   hashToken,
@@ -66,7 +67,6 @@ export {
   listOAuthClientsForOwner,
   MAX_UNUSED_OAUTH_CLIENTS,
   normalizeResourceParam,
-  OAuthClientLimitError,
   registerOAuthClient,
   revokeAllOAuthClients,
   revokeOAuthClient,

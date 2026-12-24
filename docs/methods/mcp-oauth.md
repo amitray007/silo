@@ -80,8 +80,8 @@ itself, not something the handshake gates. The well-known and OAuth routes emit 
 origin; this is a separate CORS path from `/api/*`'s allowlist-based CORS and does not loosen it.
 
 Registration limits: `redirect_uri` 2,048 characters, `client_name` 200, `grant_types` 10
-entries, and at most 200 clients with no token or code (the oldest one over an hour old makes
-room, otherwise `429`). `/oauth/token` answers `invalid_client` for an unknown `client_id`. The
+entries, and at most 200 clients with no token or code (at the cap, a new registration deletes
+the oldest of them). `/oauth/token` answers `invalid_client` for an unknown `client_id`. The
 consent page shows the redirect host and says the client name is unverified. The manual token
 list and its revoke act only on `silo_` tokens.
 
@@ -127,5 +127,5 @@ time), the list **dedups by client name** (case-insensitive) — dozens of regis
 into one "Claude" / "ChatGPT" row showing granted date, last-used, active token count, and a
 `(N connections)` note when re-registration happened more than once. An app is
 listed while it holds any unexpired access or refresh token. Each row has **Revoke**
-(expires every token under every `client_id` in that group); there's also a **Revoke all**
-action. The expired rows record when the client last had a token. Revoking never touches the legacy `silo_…` manual-bearer tokens.
+(expires every token and deletes every pending code under every `client_id` in that group);
+there's also a **Revoke all** action. The expired rows record when the client last had a token. Revoking never touches the legacy `silo_…` manual-bearer tokens.

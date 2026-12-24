@@ -1,8 +1,9 @@
 import {
-  consumeAuthCode,
+  type AuthCodeCheck,
+  exchangeAuthCode,
   getOAuthClient,
-  issueOAuthTokens,
   normalizeResourceParam,
+  type OAuthCode,
   rotateRefreshToken,
   verifyPkce,
 } from '@silo/core';
@@ -16,11 +17,42 @@ function tokenError(c: Context, error: string, description: string, status: 400 
   return c.json({ error, error_description: description }, status);
 }
 
+type GrantRejection = { error: string; description: string };
+
+/** Compares a token request with the authorization code it presents. */
+function checkAuthCode(
+  codeRow: OAuthCode,
+  request: { clientId: string; redirectUri: string; codeVerifier: string; resource: string | null },
+): AuthCodeCheck<GrantRejection> {
+  const refuse = (error: string, description: string): AuthCodeCheck<GrantRejection> => ({
+    ok: false,
+    rejection: { error, description },
+  });
+
+  if (codeRow.clientId !== request.clientId) return refuse('invalid_grant', 'client_id mismatch');
+
+  if (codeRow.redirectUri !== request.redirectUri) {
+    return refuse('invalid_grant', 'redirect_uri mismatch');
+  }
+
+  if (!verifyPkce(request.codeVerifier, codeRow.codeChallenge, codeRow.codeChallengeMethod)) {
+    return refuse('invalid_grant', 'PKCE verification failed');
+  }
+
+  if (!request.resource || request.resource !== codeRow.resource) {
+    return refuse(
+      'invalid_target',
+      'Resource parameter missing or does not match the authorization request',
+    );
+  }
+
+  return { ok: true, resource: request.resource };
+}
+
 /** The `authorization_code` grant branch of `POST /oauth/token` — split out
  * from the route handler purely to keep the handler's own cognitive
- * complexity under the project's lint threshold; the logic (consume ->
- * client/redirect_uri/PKCE/resource checks -> issue) is unchanged. See the
- * route's own doc comment below for the full behavioral description. */
+ * complexity under the project's lint threshold. See the route's own doc
+ * comment below for the full behavioral description. */
 async function handleAuthorizationCodeGrant(c: Context, form: URLSearchParams): Promise<Response> {
   const code = form.get('code');
   const redirectUri = form.get('redirect_uri');
@@ -36,36 +68,16 @@ async function handleAuthorizationCodeGrant(c: Context, form: URLSearchParams): 
     );
   }
 
-  const codeRow = await consumeAuthCode(code);
-  if (!codeRow) {
+  const exchanged = await exchangeAuthCode({ code, clientId }, (codeRow) =>
+    checkAuthCode(codeRow, { clientId, redirectUri, codeVerifier, resource }),
+  );
+  if (!exchanged) {
     return tokenError(c, 'invalid_grant', 'Authorization code is invalid or expired');
   }
-
-  if (codeRow.clientId !== clientId) {
-    return tokenError(c, 'invalid_grant', 'client_id mismatch');
+  if (!exchanged.ok) {
+    return tokenError(c, exchanged.rejection.error, exchanged.rejection.description);
   }
-
-  if (codeRow.redirectUri !== redirectUri) {
-    return tokenError(c, 'invalid_grant', 'redirect_uri mismatch');
-  }
-
-  if (!verifyPkce(codeVerifier, codeRow.codeChallenge, codeRow.codeChallengeMethod)) {
-    return tokenError(c, 'invalid_grant', 'PKCE verification failed');
-  }
-
-  if (!resource || resource !== codeRow.resource) {
-    return tokenError(
-      c,
-      'invalid_target',
-      'Resource parameter missing or does not match the authorization request',
-    );
-  }
-
-  const tokens = await issueOAuthTokens({
-    clientId: codeRow.clientId,
-    scope: codeRow.scope,
-    resource,
-  });
+  const { tokens } = exchanged;
 
   c.header('Cache-Control', 'no-store');
   return c.json({
@@ -128,12 +140,10 @@ async function handleRefreshTokenGrant(c: Context, form: URLSearchParams): Promi
  *
  * Two grant types, dispatched on the `grant_type` form field:
  *
- * - `authorization_code` (`handleAuthorizationCodeGrant`): `consumeAuthCode`
- *   (single-use — a replayed code fails here) -> verify `client_id` matches
- *   the code's -> verify `redirect_uri` matches the code's ->
- *   `verifyPkce(code_verifier, codeRow.codeChallenge, 'S256')` -> verify the
- *   RFC 8707 `resource` param matches the code's bound resource ->
- *   `issueOAuthTokens`.
+ * - `authorization_code` (`handleAuthorizationCodeGrant`): `exchangeAuthCode`
+ *   consumes the code (single-use — a replayed code fails here), then
+ *   `checkAuthCode` verifies `client_id`, `redirect_uri`, the PKCE verifier and
+ *   the RFC 8707 `resource` before the tokens are issued.
  * - `refresh_token` (`handleRefreshTokenGrant`): `rotateRefreshToken` does
  *   its own client/expiry/resource verification internally (returns `null`
  *   on ANY failure, OAUTH-INTERFACES.md) -> same response shape.

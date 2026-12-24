@@ -1,4 +1,4 @@
-import { type OAuthClient, OAuthClientLimitError, registerOAuthClient } from '@silo/core';
+import { registerOAuthClient } from '@silo/core';
 import type { Hono } from 'hono';
 
 /** Size caps on DCR input — this endpoint is unauthenticated by design (see
@@ -209,13 +209,7 @@ export function registerOAuthRegisterRoutes(app: Hono): void {
       return c.json(parsed.error, 400);
     }
 
-    let client: OAuthClient;
-    try {
-      client = await registerOAuthClient(parsed.value);
-    } catch (error) {
-      if (!(error instanceof OAuthClientLimitError)) throw error;
-      return c.json(oauthError('temporarily_unavailable', error.message), 429);
-    }
+    const client = await registerOAuthClient(parsed.value);
 
     return c.json(
       {

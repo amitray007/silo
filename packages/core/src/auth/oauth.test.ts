@@ -5,9 +5,10 @@ import type {
   oauthCodes as OAuthCodesTable,
 } from '@silo/db';
 import { postgresReachable } from '@silo/db/test-support/disposable-database';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { drizzle } from 'drizzle-orm/node-postgres';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { Client } from 'pg';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { setupPgHarness } from '../test-support/pg-harness.js';
 import type * as OAuthOps from './oauth.js';
 
@@ -70,6 +71,16 @@ describeIfPg('oauth core logic (integration)', () => {
     return ops.registerOAuthClient({
       clientName: name,
       redirectUris: ['https://claude.ai/api/mcp/auth_callback'],
+    });
+  }
+
+  async function createCode(clientId: string) {
+    return ops.createAuthCode({
+      clientId,
+      redirectUri: 'https://claude.ai/api/mcp/auth_callback',
+      codeChallenge: 'challenge-value',
+      codeChallengeMethod: 'S256',
+      resource: RESOURCE,
     });
   }
 
@@ -297,7 +308,10 @@ describeIfPg('oauth core logic (integration)', () => {
     });
   });
 
-  describe('createAuthCode / consumeAuthCode', () => {
+  describe('createAuthCode / exchangeAuthCode', () => {
+    const exchange = (code: string, clientId: string) =>
+      ops.exchangeAuthCode({ code, clientId }, () => ({ ok: true, resource: RESOURCE }));
+
     it('consumes a valid code exactly once — a replay fails', async () => {
       const client = await registerClient();
       const code = await ops.createAuthCode({
@@ -309,16 +323,21 @@ describeIfPg('oauth core logic (integration)', () => {
       });
       expect(code).toMatch(/^oac_/);
 
-      const first = await ops.consumeAuthCode(code);
-      expect(first?.clientId).toBe(client.id);
-      expect(first?.resource).toBe(RESOURCE);
+      const seen: OAuthOps.OAuthCode[] = [];
+      const first = await ops.exchangeAuthCode({ code, clientId: client.id }, (codeRow) => {
+        seen.push(codeRow);
+        return { ok: true, resource: RESOURCE };
+      });
+      expect(first?.ok).toBe(true);
+      expect(seen).toMatchObject([{ clientId: client.id, resource: RESOURCE }]);
 
-      const replay = await ops.consumeAuthCode(code);
+      const replay = await exchange(code, client.id);
       expect(replay).toBeNull();
     });
 
     it('returns null for an unknown code', async () => {
-      expect(await ops.consumeAuthCode('oac_never-issued')).toBeNull();
+      const client = await registerClient();
+      expect(await exchange('oac_never-issued', client.id)).toBeNull();
     });
 
     it('rejects an expired code', async () => {
@@ -338,15 +357,11 @@ describeIfPg('oauth core logic (integration)', () => {
         .set({ expiresAt: new Date(Date.now() - 1000) })
         .where(eq(oauthCodes.code, code));
 
-      expect(await ops.consumeAuthCode(code)).toBeNull();
+      expect(await exchange(code, client.id)).toBeNull();
     });
 
-    it('cannot be double-spent by two concurrent callers racing the same code (M2 regression)', async () => {
-      // Regression guard for review fix M2: consumeAuthCode used to be a
-      // separate SELECT-then-DELETE, so two concurrent requests could both
-      // observe the row via SELECT before either DELETE landed, and both
-      // would proceed to spend it. The atomic DELETE...RETURNING makes
-      // Postgres serialize the deletes — only one caller can ever get a row.
+    it('cannot be double-spent by two concurrent callers racing the same code', async () => {
+      // The atomic DELETE...RETURNING gives the row to one caller only.
       const client = await registerClient();
       const code = await ops.createAuthCode({
         clientId: client.id,
@@ -357,8 +372,8 @@ describeIfPg('oauth core logic (integration)', () => {
       });
 
       const [first, second] = await Promise.all([
-        ops.consumeAuthCode(code),
-        ops.consumeAuthCode(code),
+        exchange(code, client.id),
+        exchange(code, client.id),
       ]);
       const winners = [first, second].filter((r) => r !== null);
       expect(winners).toHaveLength(1);
@@ -720,8 +735,8 @@ describeIfPg('oauth core logic (integration)', () => {
       );
     }
 
-    it('deletes the oldest unused client that is over an hour old', async () => {
-      await seedUnusedClients(new Date(Date.now() - 2 * 60 * 60 * 1000));
+    it('deletes the oldest unused client, however new, to register another', async () => {
+      await seedUnusedClients(new Date());
       const added = await registerClient('One More');
 
       expect(await ops.getOAuthClient(added.id)).not.toBeNull();
@@ -729,15 +744,35 @@ describeIfPg('oauth core logic (integration)', () => {
       expect(await rawDb.select().from(oauthClients)).toHaveLength(ops.MAX_UNUSED_OAUTH_CLIENTS);
     });
 
-    it('refuses a registration when every unused client is new', async () => {
-      await seedUnusedClients(new Date());
-      await expect(registerClient('One More')).rejects.toThrow(ops.OAuthClientLimitError);
-    });
-
-    it('does not count a client that holds a token', async () => {
+    it('never deletes a client that holds a token or a code', async () => {
       await seedUnusedClients(new Date());
       await ops.issueOAuthTokens({ clientId: 'cli_seed_0', resource: RESOURCE });
-      await expect(registerClient('One More')).resolves.toMatchObject({ name: 'One More' });
+      await createCode('cli_seed_1');
+
+      await registerClient('One More');
+      await registerClient('Two More');
+      await registerClient('Three More');
+
+      expect(await ops.getOAuthClient('cli_seed_0')).not.toBeNull();
+      expect(await ops.getOAuthClient('cli_seed_1')).not.toBeNull();
+      expect(await ops.getOAuthClient('cli_seed_2')).toBeNull();
+    });
+
+    it('passes over a client that another transaction holds', async () => {
+      await seedUnusedClients(new Date());
+      const holder = new Client({ connectionString: harness.databaseUrl() });
+      await holder.connect();
+      try {
+        await holder.query('begin');
+        await holder.query("select 1 from oauth_clients where id = 'cli_seed_0' for key share");
+
+        await registerClient('One More');
+
+        expect(await ops.getOAuthClient('cli_seed_0')).not.toBeNull();
+        expect(await ops.getOAuthClient('cli_seed_1')).toBeNull();
+      } finally {
+        await holder.end();
+      }
     });
   });
 
@@ -885,6 +920,116 @@ describeIfPg('oauth core logic (integration)', () => {
       const groups = await ops.listOAuthClientsForOwner();
 
       expect(groups).toMatchObject([{ clientIds: [client.id], activeTokenCount: 0 }]);
+    });
+  });
+
+  /** Runs `revoke` while `grant` is paused inside its transaction, just before it stores tokens. */
+  async function revokeDuringGrant<T>(
+    grant: () => Promise<T>,
+    revoke: () => Promise<void>,
+  ): Promise<T> {
+    const gate = new Client({ connectionString: harness.databaseUrl() });
+    await gate.connect();
+    await gate.query('select pg_advisory_lock(918273)');
+    await rawDb.execute(sql`create function pause_token_insert() returns trigger language plpgsql as $$
+      begin perform pg_advisory_xact_lock(918273); return NEW; end $$`);
+    await rawDb.execute(sql`create trigger pause_token_insert before insert on access_tokens
+      for each row execute function pause_token_insert()`);
+    const waiting = async () => {
+      const result = await gate.query(
+        "select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'",
+      );
+      return result.rowCount ?? 0;
+    };
+    const operations: Promise<unknown>[] = [];
+    try {
+      const granting = grant();
+      operations.push(granting);
+      await vi.waitFor(async () => expect(await waiting()).toBe(1));
+      let revoked = false;
+      const revoking = revoke().then(() => {
+        revoked = true;
+      });
+      operations.push(revoking);
+      await vi.waitFor(async () => expect(revoked || (await waiting()) === 2).toBe(true));
+      await gate.query('select pg_advisory_unlock(918273)');
+      const [granted] = await Promise.all([granting, revoking]);
+      return granted;
+    } finally {
+      await gate.query('select pg_advisory_unlock_all()');
+      await Promise.allSettled(operations);
+      await rawDb.execute(sql`drop trigger pause_token_insert on access_tokens`);
+      await rawDb.execute(sql`drop function pause_token_insert()`);
+      await gate.end();
+    }
+  }
+
+  async function expectUnusable(clientId: string, tokens: OAuthOps.IssuedOAuthTokens) {
+    expect(await ops.authenticateOAuthToken(tokens.accessToken, RESOURCE)).toBe(false);
+    expect(
+      await ops.rotateRefreshToken({
+        refreshToken: tokens.refreshToken,
+        clientId,
+        resource: RESOURCE,
+      }),
+    ).toBeNull();
+  }
+
+  describe('revocation during a grant', () => {
+    const revocations = [
+      ['one client', (clientId: string) => ops.revokeOAuthClient(clientId)],
+      ['all clients', () => ops.revokeAllOAuthClients()],
+    ] as const;
+
+    it.each(revocations)('revoking %s ends the pair of an open rotation', async (_, revoke) => {
+      const client = await registerClient();
+      const issued = await ops.issueOAuthTokens({ clientId: client.id, resource: RESOURCE });
+
+      const rotated = await revokeDuringGrant(
+        () =>
+          ops.rotateRefreshToken({
+            refreshToken: issued.refreshToken,
+            clientId: client.id,
+            resource: RESOURCE,
+          }),
+        () => revoke(client.id),
+      );
+
+      if (!rotated) throw new Error('rotation was refused');
+      await expectUnusable(client.id, rotated);
+    });
+
+    it.each(revocations)(
+      'revoking %s ends the pair of an open code exchange',
+      async (_, revoke) => {
+        const client = await registerClient();
+        const code = await createCode(client.id);
+
+        const exchanged = await revokeDuringGrant(
+          () =>
+            ops.exchangeAuthCode({ code, clientId: client.id }, () => ({
+              ok: true,
+              resource: RESOURCE,
+            })),
+          () => revoke(client.id),
+        );
+
+        if (!exchanged?.ok) throw new Error('exchange was refused');
+        await expectUnusable(client.id, exchanged.tokens);
+      },
+    );
+
+    it.each(revocations)('revoking %s deletes pending codes', async (_, revoke) => {
+      const client = await registerClient();
+      const code = await createCode(client.id);
+
+      await revoke(client.id);
+
+      const exchanged = await ops.exchangeAuthCode({ code, clientId: client.id }, () => ({
+        ok: true,
+        resource: RESOURCE,
+      }));
+      expect(exchanged).toBeNull();
     });
   });
 
