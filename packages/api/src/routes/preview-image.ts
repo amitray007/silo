@@ -159,6 +159,16 @@ function resolveImageOnce(linkId: string): Promise<Outcome> {
 
 const linkIdQuerySchema = z.object({ linkId: z.uuid() });
 
+/** The route is behind auth, so a shared cache must not keep the image. */
+function previewResponse(
+  image: { bytes: Uint8Array; contentType: string },
+  ifNoneMatch: string | undefined,
+): Response {
+  const response = imageResponse(image.bytes, image.contentType);
+  response.headers.set('Cache-Control', 'private, max-age=86400');
+  return withETag(response, image.bytes, ifNoneMatch);
+}
+
 export function registerPreviewImageRoutes(app: Hono): void {
   app.get('/preview-image', async (c) => {
     const parsed = linkIdQuerySchema.safeParse({ linkId: c.req.query('linkId') });
@@ -176,20 +186,12 @@ export function registerPreviewImageRoutes(app: Hono): void {
 
     const cached = cacheGet(linkId);
     if (cached) {
-      return withETag(
-        imageResponse(cached.bytes, cached.contentType),
-        cached.bytes,
-        c.req.header('If-None-Match'),
-      );
+      return previewResponse(cached, c.req.header('If-None-Match'));
     }
 
     const outcome = await resolveImageOnce(linkId);
     if (outcome.kind === 'image') {
-      return withETag(
-        imageResponse(outcome.bytes, outcome.contentType),
-        outcome.bytes,
-        c.req.header('If-None-Match'),
-      );
+      return previewResponse(outcome, c.req.header('If-None-Match'));
     }
     if (outcome.kind === 'none') {
       return c.json({ error: 'not_found', message: 'No preview image for this link' }, 404);

@@ -93,7 +93,7 @@ describeIfPg('GET /api/preview-image (integration)', () => {
     const res = await app.request(`/api/preview-image?linkId=${created.id}`);
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('image/png');
-    expect(res.headers.get('cache-control')).toContain('max-age=86400');
+    expect(res.headers.get('cache-control')).toBe('private, max-age=86400');
     const etag = res.headers.get('etag');
     expect(etag).toMatch(/^"[a-f0-9]+"$/);
     const unchanged = await app.request(`/api/preview-image?linkId=${created.id}`, {
@@ -101,7 +101,7 @@ describeIfPg('GET /api/preview-image (integration)', () => {
     });
     expect(unchanged.status).toBe(304);
     expect(unchanged.headers.get('etag')).toBe(etag);
-    expect(unchanged.headers.get('cache-control')).toBe('public, max-age=86400');
+    expect(unchanged.headers.get('cache-control')).toBe('private, max-age=86400');
     expect(unchanged.headers.get('x-content-type-options')).toBe('nosniff');
     expect(unchanged.headers.get('content-encoding')).toBeNull();
     expect(await unchanged.text()).toBe('');
