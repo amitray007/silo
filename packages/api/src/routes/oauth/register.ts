@@ -74,7 +74,7 @@ function validateRedirectUri(
   return { ok: true, value: uri };
 }
 
-/** Keeps the string entries of `grant_types`; absent or non-array means "use the default". */
+/** Keeps the string entries of `grant_types`; none means "use the default". */
 function parseGrantTypes(
   raw: unknown,
 ):
@@ -90,7 +90,8 @@ function parseGrantTypes(
       ),
     };
   }
-  return { ok: true, value: raw.filter((g): g is string => typeof g === 'string') };
+  const grantTypes = raw.filter((g): g is string => typeof g === 'string');
+  return { ok: true, value: grantTypes.length > 0 ? grantTypes : undefined };
 }
 
 /** Validates a DCR request body against the rules `registerOAuthRegisterRoutes`

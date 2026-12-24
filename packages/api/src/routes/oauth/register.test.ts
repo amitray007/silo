@@ -61,6 +61,22 @@ describeIfPg('POST /oauth/register (DCR, MCP OAuth slice U2)', () => {
     expect(Object.hasOwn(body, 'client_secret')).toBe(false);
   });
 
+  it('uses the default grant types for an empty list', async () => {
+    const { app } = harness.mod();
+    const res = await app.request('/oauth/register', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        client_name: 'Empty grants',
+        redirect_uris: ['https://example.com/cb'],
+        grant_types: [],
+      }),
+    });
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as RegisterResponse;
+    expect(body.grant_types).toEqual(['authorization_code', 'refresh_token']);
+  });
+
   it('carries wildcard CORS headers', async () => {
     const { app } = harness.mod();
     const res = await app.request('/oauth/register', {
