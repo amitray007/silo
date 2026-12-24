@@ -1,4 +1,5 @@
 import { postgresReachable } from '@silo/db/test-support/disposable-database';
+import { sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { setupPgHarness } from '../test-support/pg-harness.js';
 
@@ -29,6 +30,18 @@ describeIfPg('findSavedUrls (disposable Postgres)', () => {
     expect(
       await ops.findSavedUrls(['https://example.com/trash', 'https://example.com/live']),
     ).toEqual(['https://example.com/live']);
+  });
+
+  it('finds a hash route stored without its fragment only at its exact address', async () => {
+    const ops = harness.mod();
+    const url = 'https://example.com/old-app/#/inbox';
+    const { id } = await ops.createLink({ url, sourceKind: 'link' });
+    await harness
+      .rawDb()
+      .execute(
+        sql`update links set canonical_url = 'https://example.com/old-app' where id = ${id}`,
+      );
+    expect(await ops.findSavedUrls([url, `${url}/2`])).toEqual([url]);
   });
 
   it('bounds lookup to the first 50 inputs', async () => {

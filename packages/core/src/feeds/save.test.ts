@@ -447,6 +447,24 @@ describe('Entries that differ only by fragment on real Postgres', () => {
     });
   });
 
+  it('treats the fragment of a lone entry as a marker on its page', async () => {
+    const core = h.mod();
+    const inLibrary = page();
+    const home = await core.createLink({ url: `${inLibrary}/`, sourceKind: 'link' });
+    const first = await subscribe([{ url: `${inLibrary}/#atom-everything`, id: 'one' }]);
+    const [known] = await first.posts();
+    expect(await core.saveFeedPost(first.feedId, known?.id ?? '')).toEqual({
+      id: home.id,
+      outcome: 'existing',
+    });
+
+    const unsaved = page();
+    const second = await subscribe([{ url: `${unsaved}/#atom-everything`, id: 'one' }]);
+    const [fresh] = await second.posts();
+    const id = savedId(await core.saveFeedPost(second.feedId, fresh?.id ?? ''));
+    expect((await core.createLink({ url: `${unsaved}/`, sourceKind: 'link' })).id).toBe(id);
+  });
+
   it('does not duplicate a post already stored without its fragment on the next poll', async () => {
     const url = page();
     const [entry] = entriesOf(url);

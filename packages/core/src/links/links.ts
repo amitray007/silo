@@ -30,6 +30,7 @@ import {
   whereFeed,
   whereLibrary,
   whereLiveAnywhere,
+  whereSavedAs,
   whereTrashedLibrary,
 } from './live.js';
 import { mergeCaptureFields } from './merge-content.js';
@@ -145,8 +146,8 @@ export type CreateLinkInput = {
 function mergeNotes(existing: string | null, incoming: string | undefined): string | null {
   const trimmedIncoming = incoming?.trim();
   if (!trimmedIncoming) return existing;
-  if (!existing) return trimmedIncoming;
-  if (`\n\n${existing}\n\n`.includes(`\n\n${trimmedIncoming}\n\n`)) return existing;
+  if (!existing?.trim()) return trimmedIncoming;
+  if (`\n\n${existing.trim()}\n\n`.includes(`\n\n${trimmedIncoming}\n\n`)) return existing;
   return `${existing}\n\n${trimmedIncoming}`;
 }
 
@@ -330,7 +331,7 @@ function dedupQuery(exec: Executor, url: string) {
   return exec
     .select()
     .from(links)
-    .where(and(whereCanonicalUrl(...forms), sql`${links.feedId} is null`))
+    .where(and(whereSavedAs(url, forms), sql`${links.feedId} is null`))
     .orderBy(sql`${links.deletedAt} is null desc`, sql`${links.canonicalUrl} = ${exact} desc`)
     .limit(1);
 }
@@ -521,7 +522,7 @@ export async function findByCanonicalUrl(url: string): Promise<Link | null> {
   const [row] = await db
     .select()
     .from(links)
-    .where(whereLibrary(whereCanonicalUrl(...forms)))
+    .where(whereLibrary(whereSavedAs(url, forms)))
     .orderBy(sql`${links.canonicalUrl} = ${exact} desc`)
     .limit(1);
   return row ?? null;

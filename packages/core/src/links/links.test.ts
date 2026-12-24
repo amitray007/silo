@@ -2994,7 +2994,9 @@ describeIfPg('links operations (integration)', () => {
   it('stores a bare host with https:// and rejects input that is not a web address', async () => {
     const link = await ops.createLink({ url: '  example.com/bare ', sourceKind: 'link' });
     expect(link.url).toBe('https://example.com/bare');
-    for (const url of ['not a url', 'javascript:alert(1)', 'https://nodot', ''])
+    const local = await ops.createLink({ url: 'http://nas:8080/wiki', sourceKind: 'link' });
+    expect(local.url).toBe('http://nas:8080/wiki');
+    for (const url of ['not a url', 'javascript:alert(1)', 'nodot', ''])
       await expect(ops.createLink({ url, sourceKind: 'link' })).rejects.toThrow('http(s)');
   });
 
@@ -3078,5 +3080,25 @@ describeIfPg('links operations (integration)', () => {
       });
     });
     await expect(Promise.all(saves)).resolves.toHaveLength(20);
+  });
+
+  it('merges a hash route into a row stored without its fragment, for the exact address', async () => {
+    const url = `https://example.com/app-${randomUUID()}/#/inbox`;
+    const old = await ops.createLink({ url, sourceKind: 'link' });
+    await rawDb.execute(
+      sql`update links set canonical_url = split_part(canonical_url, '/#', 1) where id = ${old.id}`,
+    );
+    expect((await ops.createLink({ url, sourceKind: 'link' })).id).toBe(old.id);
+    expect((await ops.findByCanonicalUrl(url))?.id).toBe(old.id);
+    const other = await ops.createLink({ url: `${url}/2`, sourceKind: 'link' });
+    expect(other.id).not.toBe(old.id);
+  });
+
+  it('does not repeat a stored note that has spaces around it', async () => {
+    const save = (notes = '') =>
+      ops.createLink({ url: 'https://example.com/note-spaces', sourceKind: 'link', notes });
+    const link = await save();
+    await ops.editLink(link.id, { notes: ' kept ' });
+    expect((await save('kept')).notes).toBe(' kept ');
   });
 });

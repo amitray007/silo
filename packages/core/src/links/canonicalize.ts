@@ -78,12 +78,13 @@ export class InvalidUrlError extends Error {
 
 /**
  * `raw` as a storable web address (trimmed, `https://` added when it has no
- * scheme), or `null` when it is not an http(s) address of a dotted host,
- * `localhost`, or an IP.
+ * scheme), or `null` when it is not an http(s) address. Without a scheme only a
+ * dotted host, `localhost` or an IP counts, so that a plain word is not a link.
  */
 export function captureUrl(raw: string): string | null {
   const url = withProtocol(raw.trim());
   if (!canonicalize(url).ok) return null;
+  if (/^https?:/i.test(raw.trim())) return url;
   const { hostname } = new URL(url);
   const isHost =
     hostname === 'localhost' || hostname.startsWith('[') || /[^.]\.[^.]/.test(hostname);
@@ -167,4 +168,9 @@ export function canonicalForms(rawUrl: string): string[] {
   const { canonical, ok } = canonicalize(rawUrl);
   if (!ok) return [];
   return [...new Set([canonicalize(rawUrl, { keepFragment: true }).canonical, canonical])];
+}
+
+/** The canonical value of the page that `rawUrl` is on, without any fragment. */
+export function pageForm(rawUrl: string): string {
+  return canonicalize(rawUrl.replace(/#.*$/s, '')).canonical;
 }
