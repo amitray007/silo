@@ -20,7 +20,7 @@
  * never crash a capture.
  *
  * Field mapping (FxEmbed's `status` / `tweet` -> silo's `twitter` SourceData):
- *   text                  -> text
+ *   text                  -> text (the article's address when an article post's text is empty)
  *   author.screen_name    -> authorHandle
  *   author.name           -> authorName
  *   author.avatar_url     -> authorAvatarUrl (optional)
@@ -305,6 +305,20 @@ function threadFields(thread: unknown, statusId: string, handle: string): Record
   };
 }
 
+/**
+ * The post's own text. FxEmbed answers an empty text for a post that only
+ * shares an X article, and the schema rejects an empty text, so such a post
+ * stores its article's address instead.
+ */
+function postText(tweet: FxEmbedTweet, hasArticle: boolean): unknown {
+  if (typeof tweet.text !== 'string') return tweet.text;
+  if (tweet.text.trim() !== '' || !hasArticle) return clampText(tweet.text, 4_000);
+  const id = asObject(tweet.article)?.id;
+  return typeof id === 'string' && /^\d{1,32}$/.test(id)
+    ? `https://x.com/i/article/${id}`
+    : tweet.text;
+}
+
 /** Maps one post object (`tweet` or `status`) onto the stored candidate, before validation. */
 function tweetCandidate(tweet: FxEmbedTweet): Record<string, unknown> {
   const author =
@@ -315,7 +329,7 @@ function tweetCandidate(tweet: FxEmbedTweet): Record<string, unknown> {
   return {
     kind: 'twitter',
     ...(article ? { article } : {}),
-    text: typeof tweet.text === 'string' ? clampText(tweet.text, 4_000) : tweet.text,
+    text: postText(tweet, article !== undefined),
     authorHandle: author?.screen_name,
     authorName: author?.name,
     likes: toCount(tweet.likes),
