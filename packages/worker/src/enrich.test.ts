@@ -490,6 +490,121 @@ describeIfPg('enrichLink (integration)', () => {
     return link.id;
   }
 
+  describe('X post text comes only from source data', () => {
+    const post = {
+      kind: 'twitter' as const,
+      text: 'A sample post about paper kites.',
+      authorHandle: 'sample_writer',
+      authorName: 'Sample Writer',
+      likes: 0,
+      reposts: 0,
+      replies: 0,
+      quotes: 0,
+      bookmarks: 0,
+    };
+    const article = { title: 'On paper kites', text: 'Wind first.' };
+    const signIn = 'Log in or sign up to continue. '.repeat(20);
+    const page: SafeFetchResult = {
+      ok: true,
+      html: '<html></html>',
+      contentType: 'text/html',
+      finalUrl: 'https://x.com/sample_writer/status/1',
+      status: 200,
+    };
+
+    type Post = typeof post & {
+      article?: typeof article;
+      threadAfter?: { id: string; text: string }[];
+    };
+
+    async function savedPost(name: string, sourceData?: Post) {
+      const link = await core.createLink({
+        url: `https://x.com/sample_writer/status/${name}`,
+        sourceKind: 'twitter',
+      });
+      await core.recordEnrichment(link.id, {
+        status: 'full',
+        text: signIn,
+        ...(sourceData ? { sourceData } : {}),
+      });
+      await core.requestEnrich(link.id);
+      return link.id;
+    }
+
+    async function rerun(
+      id: string,
+      source: Post | undefined,
+      status: 'partial' | 'full' = 'partial',
+    ) {
+      await enrichMod.enrichLink(id, {
+        ...stubDeps(page, { status, text: signIn }),
+        enrichSource: async () => source,
+      });
+      return core.getById(id);
+    }
+
+    it('writes the post text on a held full link after a thin re-run', async () => {
+      const id = await savedPost('101');
+      expect(await rerun(id, post)).toMatchObject({
+        captureStatus: 'full',
+        extractedText: post.text,
+      });
+    });
+
+    it('uses the stored source data when the source API fails', async () => {
+      const id = await savedPost('102', post);
+      expect((await rerun(id, undefined))?.extractedText).toBe(post.text);
+    });
+
+    it('never stores page text when there is no source data', async () => {
+      const link = await core.createLink({
+        url: 'https://x.com/sample_writer/status/103',
+        sourceKind: 'twitter',
+      });
+      const saved = await rerun(link.id, undefined, 'full');
+      expect(saved).toMatchObject({ extractedText: null, captureStatus: 'partial' });
+    });
+
+    it('writes the stored post text when both the page and the source API fail', async () => {
+      const id = await savedPost('106', { ...post, article });
+      await enrichMod.enrichLink(id, {
+        ...stubDeps({ ok: false, reason: 'timeout' }, { status: 'bare' }),
+        enrichSource: async () => undefined,
+      });
+      expect(await core.getById(id)).toMatchObject({
+        captureStatus: 'full',
+        extractedText: `${post.text}\n\nOn paper kites\n\nWind first.`,
+      });
+    });
+
+    it('keeps the stored thread when a fallback answer lacks it', async () => {
+      const id = await savedPost('107', {
+        ...post,
+        threadAfter: [{ id: '2', text: 'Then string.' }],
+      });
+      const saved = await rerun(id, { ...post, likes: 5 });
+      expect(saved?.sourceData).toMatchObject({ likes: 5, threadAfter: [{ id: '2' }] });
+      expect(saved?.extractedText).toBe(`${post.text}\n\nThen string.`);
+    });
+
+    it('leaves a bare article URL out of the text', async () => {
+      const id = await savedPost('104');
+      const saved = await rerun(id, {
+        ...post,
+        text: 'https://x.com/i/article/42',
+        article,
+      });
+      expect(saved?.extractedText).toBe('On paper kites\n\nWind first.');
+    });
+
+    it('keeps a stored article when a fresh answer lacks it', async () => {
+      const id = await savedPost('105', { ...post, article });
+      const saved = await rerun(id, post);
+      expect(saved?.sourceData).toMatchObject({ article });
+      expect(saved?.extractedText).toBe(`${post.text}\n\nOn paper kites\n\nWind first.`);
+    });
+  });
+
   it('stores a YouTube page description as text when no transcript is available', async () => {
     const link = await core.createLink({
       url: 'https://www.youtube.com/watch?v=jNQXAC9IVRw',
@@ -1591,7 +1706,7 @@ describeIfPg('enrichLink (integration)', () => {
         html: '',
         extracted: { status: 'partial', reader, text: 'Tweet' },
         status: 'no_reader',
-        text: 'Tweet',
+        text: null,
       },
       {
         name: 'youtube',

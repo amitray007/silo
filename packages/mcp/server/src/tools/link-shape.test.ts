@@ -87,6 +87,36 @@ describeMcpTool('silo_clean_shape_test', 'clean link shape', (getContext) => {
     }
   });
 
+  it('leaves an X article out of detail and discovery shapes', async () => {
+    const { core } = getContext();
+    const { id } = await core.createLink({
+      url: 'https://x.com/sample_writer/status/301',
+      sourceKind: 'twitter',
+      sourceData: {
+        kind: 'twitter',
+        text: 'A sample post.',
+        authorHandle: 'sample_writer',
+        authorName: 'Sample Writer',
+        likes: 0,
+        reposts: 0,
+        replies: 0,
+        quotes: 0,
+        bookmarks: 0,
+        article: { title: 'On paper kites', text: 'Wind first.' },
+      },
+    });
+    const link = await core.getById(id);
+    if (!link) throw new Error('missing fixture');
+    const { toBaseLinkContent, toSnippetLinkContent } = await import('./link-shape.js');
+    for (const result of [
+      toBaseLinkContent(link, (url) => url),
+      toSnippetLinkContent({ ...link, snippet: null }, (url) => url),
+    ]) {
+      expect(result.sourceData).toMatchObject({ kind: 'twitter' });
+      expect(result.sourceData).not.toHaveProperty('article');
+    }
+  });
+
   it('shapes detail and discovery with clean and original URLs', async () => {
     const { core } = getContext();
     const raw = 'https://m.youtube.com/watch?v=1&si=tracking';

@@ -125,6 +125,18 @@ export const twitterThreadPostSchema = z
 /** The most posts kept on each side of the saved post. */
 export const THREAD_SIDE_MAX = 25;
 
+/** The most UTF-16 units kept of an X article's title and body. */
+export const X_ARTICLE_TITLE_MAX = 500;
+export const X_ARTICLE_TEXT_MAX = 100_000;
+
+/** The X article a post shares, as plain text. Summary shapes leave it out. */
+const xArticleSchema = z
+  .object({
+    title: z.string().min(1).max(X_ARTICLE_TITLE_MAX),
+    text: z.string().min(1).max(X_ARTICLE_TEXT_MAX),
+  })
+  .strict();
+
 const twitterSourceData = z
   .object({
     kind: z.literal('twitter'),
@@ -182,6 +194,7 @@ const twitterSourceData = z
      */
     threadBefore: z.array(twitterThreadPostSchema).max(THREAD_SIDE_MAX).optional(),
     threadAfter: z.array(twitterThreadPostSchema).max(THREAD_SIDE_MAX).optional(),
+    article: xArticleSchema.optional(),
   })
   .strict();
 

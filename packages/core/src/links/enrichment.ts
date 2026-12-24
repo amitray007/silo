@@ -20,9 +20,10 @@ export const ENRICH_FIELD_DESCRIPTIONS = {
     'Writes title and title_source. X uses AI with stored post text (source API if missing), with no page fetch or Reader; AI off writes nothing. Other links fetch page metadata.',
   metadata:
     'Writes title, description, image and site name. Fetches page metadata; for X, the source API supplies description, image and site name (no title); skips Reader.',
-  source: 'Writes source_data. Calls only the source API; skips page fetch, Reader and AI title.',
+  source:
+    'Writes source_data (for X, also the full text from the post). Calls only the source API; skips page fetch, Reader and AI title.',
   reader:
-    'Writes full text and Reader view. Fetches and extracts the page and may render it in Chrome; skips source API and AI title.',
+    'Writes full text and Reader view (for X, the stored post text, not the page). Fetches and extracts the page and may render it in Chrome; skips source API and AI title.',
 } as const satisfies Record<(typeof ENRICH_FIELDS)[number], string>;
 
 // Zod enums have one description slot; JSON Schema choices carry each field's description.

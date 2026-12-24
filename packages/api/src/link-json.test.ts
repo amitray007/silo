@@ -90,6 +90,36 @@ describeIfPg('link-json (integration)', () => {
     }
   });
 
+  it('omits an X article from list rows but keeps it on detail', async () => {
+    const core = harness.mod();
+    const { toLinkJson, toSnippetLinkJson, toSummaryLinkJson } = await import('./link-json.js');
+    const created = await core.createLink({
+      url: 'https://x.com/sample_writer/status/201',
+      sourceKind: 'twitter',
+      sourceData: {
+        kind: 'twitter',
+        text: 'A sample post.',
+        authorHandle: 'sample_writer',
+        authorName: 'Sample Writer',
+        likes: 0,
+        reposts: 0,
+        replies: 0,
+        quotes: 0,
+        bookmarks: 0,
+        article: { title: 'On paper kites', text: 'Wind first.' },
+      },
+    });
+    const link = await core.getById(created.id);
+    if (!link) throw new Error('missing link');
+    expect(toLinkJson(link, (url) => url).sourceData).toHaveProperty('article');
+    for (const summary of [
+      toSummaryLinkJson(link, (url) => url),
+      toSnippetLinkJson({ ...link, snippet: null }, (url) => url),
+    ]) {
+      expect(summary.sourceData).not.toHaveProperty('article');
+    }
+  });
+
   it('toLinkJson whitelists exactly the expected fields — no internal-field leak', async () => {
     const core = harness.mod();
     const { toLinkJson } = await import('./link-json.js');

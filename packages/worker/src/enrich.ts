@@ -226,23 +226,61 @@ function withYouTubeSourceTitle(
   return result;
 }
 
+type TwitterData = Extract<SourceData, { kind: 'twitter' }>;
+
+/** A post text that is nothing but a link to an X article. */
+const ARTICLE_URL = /^https?:\/\/(?:www\.)?(?:x|twitter)\.com\/i\/article\/\d+\/?$/;
+
+/** The saved post's text, then its article. The article's own bare URL adds nothing. */
+function savedPostParts({ text, article }: TwitterData): string[] {
+  if (!article) return [text];
+  const ownText = ARTICLE_URL.test(text.trim()) ? '' : text;
+  return [ownText, article.title, article.text];
+}
+
 /**
  * An X post's own text for the link's extracted text, so search and MCP find
- * it. x.com serves a JavaScript shell, so the page itself yields no post text.
- * The saved post comes first, then the author's earlier thread posts, then the
- * later ones, in thread order. Empty for other sources and for empty posts.
+ * it. x.com serves a JavaScript shell or a sign-in page, so the page itself is
+ * never saved. The saved post and its article come first, then the author's
+ * earlier thread posts, then the later ones, in thread order. Empty for other
+ * sources and for empty posts.
  */
 function twitterTextFields(sourceData: SourceData | undefined): { text?: string } {
   if (sourceData?.kind !== 'twitter') return {};
-  const posts = [sourceData, ...(sourceData.threadBefore ?? []), ...(sourceData.threadAfter ?? [])];
-  const text = posts
-    .map((post) => post.text)
+  const thread = [...(sourceData.threadBefore ?? []), ...(sourceData.threadAfter ?? [])];
+  const text = [...savedPostParts(sourceData), ...thread.map((post) => post.text)]
     .filter((part) => part.length > 0)
     .join('\n\n');
   return text.length > 0 ? { text } : {};
 }
 
-type TwitterData = Extract<SourceData, { kind: 'twitter' }>;
+/**
+ * The status fallback answers without the thread, and any answer can lack the
+ * article. Keeps the stored article, and the stored thread of an unchanged post.
+ */
+function keepStoredPostParts(
+  stored: SourceData | undefined,
+  fresh: SourceData | undefined,
+): SourceData | undefined {
+  if (stored?.kind !== 'twitter' || fresh?.kind !== 'twitter') return fresh;
+  const article = fresh.article ?? stored.article;
+  const keepThread = !fresh.threadBefore && !fresh.threadAfter && fresh.text === stored.text;
+  const { threadBefore, threadAfter } = keepThread ? stored : fresh;
+  return {
+    ...fresh,
+    ...(article && { article }),
+    ...(threadBefore && { threadBefore }),
+    ...(threadAfter && { threadAfter }),
+  };
+}
+
+/** The post text from the first source data that holds an X post. */
+function postTextFields(
+  preferred: SourceData | undefined,
+  other: SourceData | undefined,
+): { text?: string } {
+  return twitterTextFields(preferred?.kind === 'twitter' ? preferred : other);
+}
 
 /**
  * The AI title rules (docs/methods/ai-x-titles.md, "When the worker asks for an
@@ -456,8 +494,9 @@ async function enrichFullLink(
       fetchResult.ok && link.sourceKind === 'youtube'
         ? extractYouTubeWatch(fetchResult.html, fetchResult.finalUrl)
         : undefined;
-    const sourceData = youtube?.sourceData ?? enrichedSource;
-    const postText = twitterTextFields(sourceData);
+    const stored = storedSource(link);
+    const sourceData = youtube?.sourceData ?? keepStoredPostParts(stored, enrichedSource);
+    const postText = postTextFields(sourceData, stored);
 
     // A confirmed 404/410 (plan 025 U4): the target genuinely no longer exists,
     // not merely unreachable/blocked/slow — silently trash it and stop. This is
@@ -473,18 +512,14 @@ async function enrichFullLink(
     }
 
     if (!fetchResult.ok) {
-      await recordFetchFailure(
-        link,
-        fetchResult,
-        {
-          sourceData,
-          holdFull,
-          fetchedAt,
-          aiTitle: await aiTitlePromise,
-          sources: deps.otherSources,
-        },
+      await recordFetchFailure(link, fetchResult, {
+        sourceData,
         postText,
-      );
+        holdFull,
+        fetchedAt,
+        aiTitle: await aiTitlePromise,
+        sources: deps.otherSources,
+      });
       return;
     }
 
@@ -516,6 +551,7 @@ async function enrichFullLink(
     );
     await recordExtraction(link, extracted, selected, {
       sourceData,
+      postText,
       holdFull,
       fetchedAt,
       aiTitle: await aiTitlePromise,
@@ -554,7 +590,8 @@ async function narrowSource(
   const missingPost = plan.aiTitle && (stored?.kind !== 'twitter' || !stored.text.trim());
   if (!plan.source && !missingPost) return stored;
   const plugins = await deps.getPluginsSetting().catch(() => SETTINGS_DEFAULTS.plugins);
-  return deps.enrichSource(link.sourceKind, link.url, plugins).catch(() => undefined);
+  const fresh = await deps.enrichSource(link.sourceKind, link.url, plugins).catch(() => undefined);
+  return keepStoredPostParts(stored, fresh);
 }
 
 /**
@@ -581,6 +618,21 @@ function narrowMetadata(plan: EnrichPlan, extracted: ExtractResult) {
   };
 }
 
+/**
+ * An X run with `reader` or `source` writes the post text, never the page's. It
+ * matches the source data the link ends with, so an unsaved fresh answer only
+ * counts when nothing is stored.
+ */
+function narrowPostText(
+  link: NarrowLink,
+  plan: EnrichPlan,
+  source: SourceData | undefined,
+): { text?: string } {
+  if (link.sourceKind !== 'twitter' || !(plan.reader || plan.writeSource)) return {};
+  const stored = storedSource(link);
+  return plan.writeSource ? postTextFields(source, stored) : postTextFields(stored, source);
+}
+
 /** A narrow run restores the floor and writes only the columns its fields own. */
 async function enrichSelectedFields(
   link: NarrowLink,
@@ -598,7 +650,8 @@ async function enrichSelectedFields(
   if (fetched && !fetched.ok) {
     await recordBlockedFetch(link.id, fetched, fetchedAt);
     const recovered = plan.reader ? await recoverNarrow(link, plan, deps, fetched, fetchedAt) : {};
-    await recordEnrichment(link.id, { status, ...recovered }, run);
+    const postText = narrowPostText(link, plan, source);
+    await recordEnrichment(link.id, { status, ...recovered, ...postText }, run);
     return;
   }
   const extracted = fetched
@@ -630,9 +683,7 @@ function narrowResultFields(
       : withYouTubeSourceTitle(link.sourceKind, extracted, source);
   return {
     ...narrowMetadata(plan, metadata),
-    ...(plan.reader && link.sourceKind === 'twitter' && extracted.text !== undefined
-      ? { text: extracted.text }
-      : {}),
+    ...narrowPostText(link, plan, source),
     ...(plan.writeSource && source ? { sourceData: source } : {}),
   };
 }
@@ -688,6 +739,8 @@ async function narrowAiTitle(
 
 type ExtractionRecord = {
   sourceData: SourceData | undefined;
+  /** The X post text to save; empty for other sources. */
+  postText: { text?: string };
   holdFull: boolean;
   fetchedAt: Date;
   /** A fresh AI title for an X post, or `undefined` to keep the page title. */
@@ -700,31 +753,37 @@ async function recordExtraction(
   link: Pick<LinkSummaryWithTags, 'id' | 'sourceKind' | 'enrichRequestSeq' | 'enrichFields'>,
   extracted: ExtractResult,
   selected: ObservedReader,
-  { sourceData, holdFull, fetchedAt, aiTitle }: ExtractionRecord,
+  { sourceData, postText, holdFull, fetchedAt, aiTitle }: ExtractionRecord,
 ): Promise<void> {
   const linkId = link.id;
   await recordObservedAccess(linkId, selectedAccess(selected, extracted), fetchedAt);
   updateRenderedStatus(extracted, selected);
   if (link.sourceKind === 'youtube') extracted.status = 'partial';
+  // The x.com page is never saved, so its length cannot make a post complete.
+  if (link.sourceKind === 'twitter' && !postText.text && extracted.status === 'full') {
+    extracted.status = 'partial';
+  }
   // A held `full` link whose re-run comes back thin keeps everything it has:
   // no Reader write, and no title, description, image or text from the thin
-  // result (only the source data and the status, which stays `full`). A
-  // successful AI title is the exception: the post text is fresh, so it is written.
+  // result (only the source data and the status, which stays `full`). The X
+  // post text and a successful AI title are the exceptions: both come from the
+  // source data, not from the thin page.
   if (holdFull && extracted.status !== 'full') {
     await recordThenMaybeSettle(link, {
       status: 'full',
       ...aiTitleFields(aiTitle),
+      ...postText,
       ...(sourceData ? { sourceData } : {}),
     });
     return;
   }
   if (link.sourceKind !== 'twitter') await recordReader(linkId, selected, fetchedAt);
-  const { reader: _reader, readerFailed: _readerFailed, text, ...stored } = extracted;
+  const { reader: _reader, readerFailed: _readerFailed, text: _text, ...stored } = extracted;
   // Reader writes own search text, including empty results and rejected older captures.
   await recordThenMaybeSettle(link, {
     ...stored,
     ...aiTitleFields(aiTitle),
-    ...(link.sourceKind === 'twitter' && text !== undefined ? { text } : {}),
+    ...postText,
     ...(sourceData ? { sourceData } : {}),
   });
 }
@@ -790,14 +849,13 @@ async function recordFetchFailure(
   link: LinkSummaryWithTags,
   fetch: Exclude<SafeFetchResult, { ok: true }>,
   options: ExtractionRecord,
-  postText: ReturnType<typeof twitterTextFields>,
 ) {
   await recordBlockedFetch(link.id, fetch, options.fetchedAt);
   if (await recordBlockedSource(link, fetch, options)) return;
   await recordThenMaybeSettle(link, {
     status: options.holdFull ? 'full' : mapSafeFetchFailureToStatus(fetch.reason),
     ...aiTitleFields(options.aiTitle),
-    ...postText,
+    ...options.postText,
     ...(options.sourceData ? { sourceData: options.sourceData } : {}),
   });
 }

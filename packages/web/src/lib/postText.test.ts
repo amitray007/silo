@@ -142,4 +142,14 @@ describe('tokenizePostText', () => {
       '\u202Egnp.exe',
     ]);
   });
+
+  it('trims a very long run of trailing brackets quickly', () => {
+    const run = ')'.repeat(90_000);
+    const started = performance.now();
+    expect(show(`https://a.com/(x)${run}`)).toEqual([
+      '[https://a.com/(x) -> https://a.com/(x)]',
+      run,
+    ]);
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
 });

@@ -471,6 +471,34 @@ describe('enrichTwitter', () => {
       }
     });
 
+    const article = {
+      title: 'On paper kites',
+      content: { blocks: [{ type: 'unstyled', text: 'Wind first.' }], entityMap: [] },
+    };
+    const mapped = { title: 'On paper kites', text: 'Wind first.' };
+
+    it('stores the article from the thread call', async () => {
+      const { fetchFn } = router({
+        [THREAD]: threadEnvelope('1', [post('1', 'dev', { article })]),
+      });
+      expect((await enrichTwitter('1', fetchFn))?.article).toEqual(mapped);
+    });
+
+    it('stores the article from the status fallback', async () => {
+      const { fetchFn } = router({ [STATUS]: fxEmbedEnvelope({ article }) });
+      const result = await enrichTwitter('1234567890123456789', fetchFn);
+      expect(result?.article).toEqual(mapped);
+    });
+
+    it('still saves a post whose article is malformed', async () => {
+      const { fetchFn } = router({
+        [THREAD]: threadEnvelope('1', [post('1', 'dev', { article: { title: 5 } })]),
+      });
+      const result = await enrichTwitter('1', fetchFn);
+      expect(result?.text).toBe('post 1');
+      expect(result).not.toHaveProperty('article');
+    });
+
     it('returns undefined when both calls fail', async () => {
       const { fetchFn, calls } = router({});
       expect(await enrichTwitter('1', fetchFn)).toBeUndefined();

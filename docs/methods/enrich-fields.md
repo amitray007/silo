@@ -18,8 +18,8 @@ needs only the post text Silo already stored.
 |-------|--------|-----------|-------|
 | `title` | `title`, `title_source` | X post with AI ready: AI title from the stored post text. Other links: page fetch and metadata extraction. | Reader render; for X also the page fetch |
 | `metadata` | title, description, image, site name | Page fetch and metadata extraction. X: description, image and site name from the source API, no title. | Reader render |
-| `source` | `source_data` (X post text and author, HN points, GitHub stats, YouTube details) | The source's own API only | Page fetch, extraction, Reader |
-| `reader` | full text, Reader view | Page fetch, extraction, Reader render | Source API, AI title |
+| `source` | `source_data` (X post text and author, HN points, GitHub stats, YouTube details); for X also the full text | The source's own API only | Page fetch, extraction, Reader |
+| `reader` | full text, Reader view (X: the stored post text, never the x.com page) | Page fetch, extraction, Reader render | Source API, AI title |
 
 - Several fields in one call run the union of their work once. For example,
   `["title", "reader"]` fetches the page one time.

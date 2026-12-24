@@ -213,3 +213,21 @@ describe('TweetCard thread', () => {
     );
   });
 });
+
+describe('TweetCard article', () => {
+  const article = { title: 'On paper kites', text: 'Wind first.\n\n<b>Then</b> string.' };
+
+  it.each<[string, Partial<TweetSource>]>([
+    ['single post', {}],
+    ['thread', { threadAfter: [{ id: '2', text: 'later' }] }],
+  ])('shows the title and paragraphs as plain text in a %s', (_name, extra) => {
+    const { container } = card({ article, ...extra });
+    const shown = container.querySelector('.silo-tweet-article');
+    expect(shown?.querySelector('h3')?.textContent).toBe('On paper kites');
+    expect([...(shown?.querySelectorAll('p') ?? [])].map((p) => p.textContent)).toEqual([
+      'Wind first.',
+      '<b>Then</b> string.',
+    ]);
+    expect(container.querySelector('b')).toBeNull();
+  });
+});
