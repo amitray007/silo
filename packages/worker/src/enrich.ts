@@ -242,6 +242,28 @@ function twitterTextFields(sourceData: SourceData | undefined): { text?: string 
 type TwitterData = Extract<SourceData, { kind: 'twitter' }>;
 
 /**
+ * A fallback provider can answer with less than what is stored. Keeps the
+ * stored thread of an unchanged X post, and the stored YouTube fields the new
+ * answer lacks.
+ */
+function keepStoredSourceFields(
+  stored: SourceData | undefined,
+  fresh: SourceData | undefined,
+): SourceData | undefined {
+  if (stored?.kind === 'twitter' && fresh?.kind === 'twitter') {
+    const samePost = stored.authorHandle === fresh.authorHandle && stored.text === fresh.text;
+    if (!samePost || fresh.threadBefore || fresh.threadAfter) return fresh;
+    const { threadBefore, threadAfter } = stored;
+    return { ...fresh, ...(threadBefore && { threadBefore }), ...(threadAfter && { threadAfter }) };
+  }
+  if (stored?.kind === 'youtube' && fresh?.kind === 'youtube' && stored.videoId === fresh.videoId) {
+    const present = Object.entries(fresh).filter(([, value]) => value != null);
+    return { ...stored, ...(Object.fromEntries(present) as typeof fresh) };
+  }
+  return fresh;
+}
+
+/**
  * The AI title rules (docs/methods/ai-x-titles.md, "When the worker asks for an
  * AI title"): a twitter post with text, a title the owner has not edited, and
  * either a page-written title or an owner-started run. A sweep or a re-save
@@ -433,7 +455,7 @@ async function enrichFullLink(
     .catch(() => undefined)
     .then((source) => {
       if (aiController.signal.aborted) return undefined;
-      const input = aiTitleInput(link, source, job);
+      const input = aiTitleInput(link, keepStoredSourceFields(storedSource(link), source), job);
       return input && runXPostTitle ? startAiTitle(input, runXPostTitle, aiController) : undefined;
     });
   try {
@@ -453,7 +475,10 @@ async function enrichFullLink(
       fetchResult.ok && link.sourceKind === 'youtube'
         ? extractYouTubeWatch(fetchResult.html, fetchResult.finalUrl)
         : undefined;
-    const sourceData = youtube?.sourceData ?? enrichedSource;
+    const sourceData = keepStoredSourceFields(
+      storedSource(link),
+      youtube?.sourceData ?? enrichedSource,
+    );
     const postText = twitterTextFields(sourceData);
 
     // A confirmed 404/410 (plan 025 U4) silently trashes a link that holds
@@ -547,7 +572,8 @@ async function narrowSource(
   const missingPost = plan.aiTitle && (stored?.kind !== 'twitter' || !stored.text.trim());
   if (!plan.source && !missingPost) return stored;
   const plugins = await deps.getPluginsSetting().catch(() => SETTINGS_DEFAULTS.plugins);
-  return deps.enrichSource(link.sourceKind, link.url, plugins).catch(() => undefined);
+  const fresh = await deps.enrichSource(link.sourceKind, link.url, plugins).catch(() => undefined);
+  return keepStoredSourceFields(stored, fresh);
 }
 
 /**

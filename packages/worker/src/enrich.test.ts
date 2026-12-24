@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import type { ObservedReader } from '@silo/core';
+import type { ObservedReader, SourceData } from '@silo/core';
 import { runMigrations } from '@silo/db/migrate';
 import {
   createDisposableDatabase,
@@ -1123,6 +1123,92 @@ describeIfPg('enrichLink (integration)', () => {
       });
       const link = await core.getById(id);
       expect(link?.imageUrl).toBe('https://example.com/og.png');
+    });
+  });
+
+  describe('re-enrich with a poorer source answer', () => {
+    const post = {
+      kind: 'twitter' as const,
+      text: 'the saved post',
+      authorHandle: 'someone',
+      authorName: 'Someone',
+      likes: 1,
+      reposts: 0,
+      replies: 0,
+      quotes: 0,
+      bookmarks: 0,
+    };
+    const thread = {
+      threadBefore: [{ id: '1', text: 'opening post' }],
+      threadAfter: [{ id: '3', text: 'closing post' }],
+    };
+
+    async function enrichTwice(url: string, first: SourceData, second: SourceData) {
+      const id = await newLink(url);
+      const ok: SafeFetchResult = {
+        ok: true,
+        html: '<html></html>',
+        contentType: 'text/html',
+        finalUrl: url,
+        status: 200,
+      };
+      for (const source of [first, second]) {
+        await enrichMod.enrichLink(id, {
+          ...stubDeps(ok, { status: 'partial' }),
+          enrichSource: () => Promise.resolve(source),
+        });
+      }
+      return core.getById(id);
+    }
+
+    it('keeps the stored X thread when the new answer has none', async () => {
+      const link = await enrichTwice(
+        'https://x.com/someone/status/901',
+        { ...post, ...thread },
+        { ...post, likes: 2 },
+      );
+      expect(link?.sourceData).toEqual({ ...post, ...thread, likes: 2 });
+      expect(link?.extractedText).toBe('the saved post\n\nopening post\n\nclosing post');
+    });
+
+    it('replaces the stored X thread when the new answer has one', async () => {
+      const next = { ...post, threadAfter: [{ id: '4', text: 'a later post' }] };
+      const link = await enrichTwice(
+        'https://x.com/someone/status/902',
+        { ...post, ...thread },
+        next,
+      );
+      expect(link?.sourceData).toEqual(next);
+    });
+
+    it('does not give the stored X thread to a different text', async () => {
+      const edited = { ...post, text: 'an edited post' };
+      const link = await enrichTwice(
+        'https://x.com/someone/status/903',
+        { ...post, ...thread },
+        edited,
+      );
+      expect(link?.sourceData).toEqual(edited);
+    });
+
+    it('keeps YouTube fields the new answer lacks and updates the ones it has', async () => {
+      const video = {
+        kind: 'youtube' as const,
+        videoId: 'dQw4w9WgXcQ',
+        channel: 'Channel',
+        thumbnailUrl: 'https://img.youtube.com/vi/dQw4w9WgXcQ/hqdefault.jpg',
+      };
+      const link = await enrichTwice(
+        'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        { ...video, duration: 212, views: 10 },
+        { ...video, channel: 'Renamed', views: 20, duration: undefined },
+      );
+      expect(link?.sourceData).toEqual({
+        ...video,
+        channel: 'Renamed',
+        duration: 212,
+        views: 20,
+      });
     });
   });
 
