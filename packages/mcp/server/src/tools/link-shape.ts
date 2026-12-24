@@ -192,7 +192,8 @@ export async function loadDiscoveryUrlCleaner(
  * `toBaseLinkContent` below). `core` only ever WRITES a validated payload,
  * so this should always succeed; re-parsing here too is defense in depth,
  * falling back to the universal `{ kind: 'link' }` floor rather than ever
- * throwing into a tool response.
+ * throwing into a tool response. An X post's `article` is left out:
+ * `get_link` already returns the same text as `extractedText`.
  */
 function shapeSourceData(raw: unknown): BaseLinkContent['sourceData'] {
   const parsed = sourceDataSchema.safeParse(raw);
@@ -203,6 +204,10 @@ function shapeSourceData(raw: unknown): BaseLinkContent['sourceData'] {
       issues: parsed.error.issues,
     });
     return { kind: 'link' };
+  }
+  if (parsed.data.kind === 'twitter') {
+    const { article: _article, ...post } = parsed.data;
+    return post;
   }
   return parsed.data;
 }

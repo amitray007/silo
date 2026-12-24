@@ -341,7 +341,13 @@ export { CAPTURE_SOURCES } from './links/source.js';
 // Per-source `source_data` validation (U3): the Zod discriminated union
 // keyed on `source_kind`, and its inferred type.
 export type { SourceData } from './links/source-data.js';
-export { sourceDataSchema, THREAD_SIDE_MAX, twitterThreadPostSchema } from './links/source-data.js';
+export {
+  sourceDataSchema,
+  THREAD_SIDE_MAX,
+  twitterThreadPostSchema,
+  X_ARTICLE_TEXT_MAX,
+  X_ARTICLE_TITLE_MAX,
+} from './links/source-data.js';
 export {
   getStoredReader,
   type ObservedReader,

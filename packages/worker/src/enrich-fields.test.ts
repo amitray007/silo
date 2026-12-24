@@ -255,7 +255,7 @@ describeIfPg('targeted enrichment worker (integration)', () => {
     });
   });
 
-  it('source writes only source_data and never fetches or invokes AI', async () => {
+  it('source on X writes source_data and the post text, with no fetch or AI', async () => {
     const id = await seed('1007', true);
     await core.requestEnrich(id, { fields: ['source'] });
     const injected = deps();
@@ -268,10 +268,63 @@ describeIfPg('targeted enrichment worker (integration)', () => {
     expect(await core.getById(id)).toMatchObject({
       title: 'Original page title',
       description: 'Original description',
-      extractedText: null,
+      extractedText: `${post.text}\n\n${post.threadAfter[0]?.text}`,
       sourceData: { ...post, likes: 99 },
       captureStatus: 'partial',
     });
+  });
+
+  it('reader on X writes the stored post text, not the page text', async () => {
+    const id = await seed('1010', true);
+    await core.requestEnrich(id, { fields: ['reader'] });
+    const injected = deps();
+    await worker.enrichLink(id, injected);
+    expect(injected.enrichSource).not.toHaveBeenCalled();
+    expect((await core.getById(id))?.extractedText).toBe(
+      `${post.text}\n\n${post.threadAfter[0]?.text}`,
+    );
+  });
+
+  it('reader on X writes the post text when the page fetch fails', async () => {
+    const id = await seed('1011', true);
+    await core.requestEnrich(id, { fields: ['reader'] });
+    const injected = deps();
+    injected.safeFetch.mockResolvedValue({ ok: false, reason: 'timeout' });
+    await worker.enrichLink(id, injected);
+    expect((await core.getById(id))?.extractedText).toContain(post.text);
+  });
+
+  it('source on X keeps the stored data and repairs the text when the API gives nothing', async () => {
+    const id = await seed('1012', true);
+    await core.requestEnrich(id, { fields: ['source'] });
+    const injected = deps();
+    injected.enrichSource.mockResolvedValue(undefined);
+    await worker.enrichLink(id, injected);
+    expect(await core.getById(id)).toMatchObject({
+      extractedText: `${post.text}\n\n${post.threadAfter[0]?.text}`,
+      sourceData: post,
+    });
+  });
+
+  it('metadata + reader on X takes the text from the stored post, which it does not replace', async () => {
+    const id = await seed('1013', true);
+    await core.requestEnrich(id, { fields: ['metadata', 'reader'] });
+    const injected = deps();
+    injected.enrichSource.mockResolvedValue({ ...post, text: 'An edited post.' });
+    await worker.enrichLink(id, injected);
+    expect(await core.getById(id)).toMatchObject({
+      extractedText: `${post.text}\n\n${post.threadAfter[0]?.text}`,
+      sourceData: post,
+    });
+  });
+
+  it('source on a non-X link writes no text', async () => {
+    const id = await seed('source-only');
+    await core.requestEnrich(id, { fields: ['source'] });
+    const injected = deps();
+    injected.enrichSource.mockResolvedValue({ kind: 'link' });
+    await worker.enrichLink(id, injected);
+    expect((await core.getById(id))?.extractedText).toBeNull();
   });
 
   it('non-X title writes only title, without Reader or source work', async () => {

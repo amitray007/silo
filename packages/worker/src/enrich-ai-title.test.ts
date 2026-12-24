@@ -477,7 +477,7 @@ describeIfPg('enrichLink AI titles (integration)', () => {
     expect(link?.captureStatus).toBe('full');
     expect(link?.title).toBe('Interfere adds a command menu');
     expect(link?.titleSource).toBe('ai');
-    expect(link?.extractedText).toBe('x'.repeat(400));
+    expect(link?.extractedText).toBe(post().text);
   });
 
   it('a held full run keeps the old title when the model fails', async () => {
