@@ -31,6 +31,7 @@ import {
 } from '../lib/titleReveals';
 import { deriveDomain, deriveTitleFromUrl } from '../lib/url';
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from './client';
+import { listPollInterval, markPlaceholder, useEnrichingRowPoll } from './enrichingPoll';
 import { type SettingsUpdate, settingsQueryKey, settingsWriteQueue } from './settingsWrites';
 import type {
   AccessTokensResponse,
@@ -830,21 +831,6 @@ export function useHighlightWrites(linkId: string, shown?: readonly HighlightJso
 type LinksInfiniteData = InfiniteData<LinksResponse>;
 
 /**
- * `true` when at least one link across every cached page is still
- * `captureStatus === 'enriching'` — the shared predicate behind
- * `useInfiniteLinks`'s `refetchInterval` (plan 014). Takes the raw
- * `InfiniteData<LinksResponse> | undefined` (exactly what TanStack's
- * `query.state.data` hands the function form) rather than a hook result, so
- * it can be unit-tested with a plain object and reused verbatim inside the
- * `refetchInterval` callback below.
- */
-export function hasEnrichingLink(data: LinksInfiniteData | undefined): boolean {
-  return (data?.pages ?? []).some((page) =>
-    page.links.some((l) => l.captureStatus === 'enriching'),
-  );
-}
-
-/**
  * The Library/tag list's cursor-paginated feed (`GET /api/links[?tag=]`).
  * `tag` (added plan 011, V3-2) scopes the feed to `/tags/:name` — omitted,
  * this is the plain Library feed (plan 010). `pageParam` is the previous
@@ -854,24 +840,8 @@ export function hasEnrichingLink(data: LinksInfiniteData | undefined): boolean {
  * so `hasNextPage` flips to `false` the moment a page comes back without one.
  * Callers flatten `data.pages.flatMap(p => p.links)` before rendering.
  *
- * Live enrichment smart polling (plan 014): `refetchInterval` uses the
- * FUNCTION form (`(query) => ...`) specifically so the decision reads
- * `query.state.data` — the freshest cache at the moment TanStack checks
- * whether to schedule the next poll — rather than a value captured at
- * render time, which could go stale between renders. While any cached page
- * holds a `captureStatus === 'enriching'` row, this returns `1500` (ms),
- * making the feed re-fetch every 1.5s so the optimistic/placeholder row
- * picks up the worker's enrichment (title/favicon/sourceData) shortly after
- * it lands — see `useCaptureLink`'s doc comment for why the initial
- * `onSettled` invalidate alone isn't enough (it fires once, immediately,
- * before the worker has finished). The moment every cached row has settled
- * (`full`/`partial`/`bare`), it returns `false` and polling stops — no
- * perpetual background polling once nothing is in flight.
- * `refetchIntervalInBackground` is left at its default (`false`): a
- * backgrounded tab shouldn't keep polling the API. Deliberately NOT applied
- * to `useTrashList` (trashed links don't enrich) or `useSearchLinks` (a
- * transient omnibar view — polling it is a possible follow-up, out of scope
- * here).
+ * While a row enriches, `useEnrichingRowPoll` watches it and refetches this list when it
+ * settles. Trash and search lists do not poll.
  */
 export function useInfiniteLinks(
   tag?: string,
@@ -879,24 +849,28 @@ export function useInfiniteLinks(
     enabled?: boolean;
   } = {},
 ) {
-  return useInfiniteQuery({
-    queryKey: queryKeys.links(tag ? { tag } : undefined),
-    queryFn: ({ pageParam }: { pageParam: string | undefined }) => {
+  const queryKey = queryKeys.links(tag ? { tag } : undefined);
+  const enabled = options.enabled ?? true;
+  const list = useInfiniteQuery({
+    queryKey,
+    queryFn: ({ pageParam, signal }) => {
       const params = new URLSearchParams();
       if (tag) params.set('tag', tag);
       if (pageParam) params.set('cursor', pageParam);
       const qs = params.toString();
-      return apiGet<LinksResponse>(`/api/links${qs ? `?${qs}` : ''}`);
+      return apiGet<LinksResponse>(`/api/links${qs ? `?${qs}` : ''}`, signal);
     },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage: LinksResponse) => lastPage.nextCursor,
-    refetchInterval: (query) => (hasEnrichingLink(query.state.data) ? 1500 : false),
+    refetchInterval: (query) => listPollInterval(query.state.data),
     // Defaults to enabled (Library/Tag pages always want the feed). The command
     // palette passes `enabled: !isTrashScope` so opening it in TRASH scope
     // doesn't eagerly fetch `/api/links` for a library-recents list it isn't
     // showing (perf: palette-open over-fetch — mirrors `useTrashList`).
-    enabled: options.enabled ?? true,
+    enabled,
   });
+  useEnrichingRowPoll(list.data, queryKey, enabled);
+  return list;
 }
 
 /** Recents have their own first-page cache so stale opens never refetch a paged library. */
@@ -984,8 +958,10 @@ export function useLinksByTag(tag: string | undefined) {
  */
 function buildOptimisticLink(input: CaptureRequest): LinkJson {
   const now = new Date().toISOString();
+  const id = crypto.randomUUID();
+  markPlaceholder(id);
   return {
-    id: crypto.randomUUID(),
+    id,
     url: input.url,
     originalUrl: input.url,
     title: null,

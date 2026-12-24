@@ -143,14 +143,20 @@ describe('useInfiniteLinks', () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data?.pages).toEqual([page1]);
     expect(result.current.hasNextPage).toBe(true);
-    expect(fetch).toHaveBeenCalledWith('/api/links', { credentials: 'include' });
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/links',
+      expect.objectContaining({ credentials: 'include' }),
+    );
 
     await act(async () => {
       await result.current.fetchNextPage();
     });
 
     await waitFor(() => expect(result.current.data?.pages).toEqual([page1, page2]));
-    expect(fetch).toHaveBeenCalledWith('/api/links?cursor=cursor-abc', { credentials: 'include' });
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/links?cursor=cursor-abc',
+      expect.objectContaining({ credentials: 'include' }),
+    );
     expect(result.current.hasNextPage).toBe(false);
   });
 
@@ -190,7 +196,10 @@ describe('useInfiniteLinks', () => {
     const { result } = renderHook(() => useInfiniteLinks('mcp'), { wrapper });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(fetch).toHaveBeenCalledWith('/api/links?tag=mcp', { credentials: 'include' });
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/links?tag=mcp',
+      expect.objectContaining({ credentials: 'include' }),
+    );
   });
 
   it('combines ?tag= and ?cursor= on a subsequent page', async () => {
@@ -207,9 +216,10 @@ describe('useInfiniteLinks', () => {
       await result.current.fetchNextPage();
     });
 
-    expect(fetch).toHaveBeenCalledWith('/api/links?tag=mcp&cursor=cursor-abc', {
-      credentials: 'include',
-    });
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/links?tag=mcp&cursor=cursor-abc',
+      expect.objectContaining({ credentials: 'include' }),
+    );
   });
 
   it('a differently-tagged call uses a distinct cache key (fetches independently)', async () => {
@@ -224,64 +234,84 @@ describe('useInfiniteLinks', () => {
 
     await waitFor(() => expect(resultA.current.isSuccess).toBe(true));
     await waitFor(() => expect(resultB.current.isSuccess).toBe(true));
-    expect(fetch).toHaveBeenCalledWith('/api/links?tag=mcp', { credentials: 'include' });
-    expect(fetch).toHaveBeenCalledWith('/api/links?tag=ai', { credentials: 'include' });
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/links?tag=mcp',
+      expect.objectContaining({ credentials: 'include' }),
+    );
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/links?tag=ai',
+      expect.objectContaining({ credentials: 'include' }),
+    );
   });
 
-  /**
-   * Smart polling (plan 014) — `refetchInterval`'s function form must poll
-   * every 1500ms while ANY cached page holds an `enriching` row, and STOP
-   * (no further `/api/links` calls) the instant every row has settled. Real
-   * timers are used (not `vi.useFakeTimers()`) because TanStack Query's
-   * internal poll scheduling doesn't reliably advance under fake timers in
-   * this setup; the interval (1500ms) is short enough for a real-timer test
-   * to stay fast while still proving the behavior end-to-end.
-   */
-  describe('smart polling (refetchInterval)', () => {
-    it('polls again ~1.5s later while a cached link is still enriching', async () => {
-      const enrichingPage = { links: [makeLink({ id: '1', captureStatus: 'enriching' })] };
-      vi.mocked(fetch)
-        .mockResolvedValueOnce(jsonResponse(enrichingPage))
-        .mockResolvedValueOnce(jsonResponse(enrichingPage));
+  // Real timers: TanStack's poll scheduling does not advance reliably under fake ones.
+  describe('enrichment polling', () => {
+    const enriching = (id: string) => makeLink({ id, captureStatus: 'enriching' });
+    const urls = () => vi.mocked(fetch).mock.calls.map(([url]) => String(url));
+    const listCalls = () => urls().filter((url) => url === '/api/links').length;
+    const rowCalls = () => urls().filter((url) => url.startsWith('/api/links/')).length;
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    function serve(rows: () => ReturnType<typeof makeLink>[], status: () => 'enriching' | 'full') {
+      vi.mocked(fetch).mockImplementation(async (input) =>
+        String(input) === '/api/links'
+          ? jsonResponse({ links: rows() })
+          : jsonResponse({ link: makeLink({ captureStatus: status() }) }),
+      );
+    }
+
+    it('polls only the enriching row, then refetches the list once when it settles', async () => {
+      let status: 'enriching' | 'full' = 'enriching';
+      serve(
+        () => [makeLink({ id: '1', captureStatus: status })],
+        () => status,
+      );
 
       const { result } = renderHook(() => useInfiniteLinks(), { wrapper });
 
-      await waitFor(() => expect(result.current.isSuccess).toBe(true));
-      expect(fetch).toHaveBeenCalledTimes(1);
-
-      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2), { timeout: 3000 });
+      await waitFor(() => expect(rowCalls()).toBe(2), { timeout: 3000 });
+      expect(urls()).toContain('/api/links/1?textOffset=0&textLimit=1');
+      expect(listCalls()).toBe(1);
+      status = 'full';
+      await waitFor(
+        () => expect(result.current.data?.pages[0]?.links[0]?.captureStatus).toBe('full'),
+        { timeout: 3000 },
+      );
+      const settledCalls = vi.mocked(fetch).mock.calls.length;
+      await wait(1800);
+      expect(listCalls()).toBe(2);
+      expect(vi.mocked(fetch).mock.calls.length).toBe(settledCalls);
     });
 
-    it('stops polling once every cached link has settled to full', async () => {
-      const fullPage = { links: [makeLink({ id: '1', captureStatus: 'full' })] };
-      vi.mocked(fetch).mockResolvedValue(jsonResponse(fullPage));
+    it('does not poll each row when more than five are enriching', async () => {
+      serve(
+        () => ['1', '2', '3', '4', '5', '6'].map(enriching),
+        () => 'enriching',
+      );
 
       const { result } = renderHook(() => useInfiniteLinks(), { wrapper });
 
       await waitFor(() => expect(result.current.isSuccess).toBe(true));
-      expect(fetch).toHaveBeenCalledTimes(1);
-
-      // Give a full 1500ms+ window a chance to have fired a poll — it must not have.
-      await new Promise((resolve) => setTimeout(resolve, 1800));
-      expect(fetch).toHaveBeenCalledTimes(1);
+      await wait(1800);
+      expect(rowCalls()).toBe(0);
+      expect(listCalls()).toBe(1);
     });
 
-    it('stops polling once a previously-enriching link across pages settles (multi-page cache)', async () => {
-      const page1Enriching = { links: [makeLink({ id: '1', captureStatus: 'enriching' })] };
-      const page1Full = { links: [makeLink({ id: '1', captureStatus: 'full' })] };
-      vi.mocked(fetch)
-        .mockResolvedValueOnce(jsonResponse(page1Enriching))
-        .mockResolvedValue(jsonResponse(page1Full));
+    it('never asks the server about a placeholder row', async () => {
+      vi.mocked(fetch).mockImplementation(async (_input, init) =>
+        init?.method === 'POST' ? new Promise<Response>(() => {}) : jsonResponse({ links: [] }),
+      );
+      const { result } = renderHook(
+        () => ({ list: useInfiniteLinks(), capture: useCaptureLink() }),
+        { wrapper },
+      );
+      await waitFor(() => expect(result.current.list.isSuccess).toBe(true));
 
-      const { result } = renderHook(() => useInfiniteLinks(), { wrapper });
+      act(() => result.current.capture.mutate({ url: 'https://example.com' }));
 
-      await waitFor(() => expect(result.current.isSuccess).toBe(true));
-      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2), { timeout: 3000 });
-
-      // Now settled to full — no third poll should ever land.
-      const callsAfterSettle = vi.mocked(fetch).mock.calls.length;
-      await new Promise((resolve) => setTimeout(resolve, 1800));
-      expect(vi.mocked(fetch).mock.calls.length).toBe(callsAfterSettle);
+      await waitFor(() => expect(result.current.list.data?.pages[0]?.links).toHaveLength(1));
+      await wait(200);
+      expect(rowCalls()).toBe(0);
     });
   });
 });
