@@ -26,6 +26,7 @@ import { isPaletteSurfaceOn } from '../lib/paletteSurface';
 import { isHoverCapable } from '../lib/pointer';
 import { deriveDomain, displayTitle } from '../lib/url';
 import type { useCommandPalette } from '../lib/useCommandPalette';
+import { useEscapeLayer } from '../lib/useEscapeLayer';
 import { type PaletteScope, usePaletteScope } from '../lib/usePaletteScope';
 import { Chip } from './Chip';
 import { useHoverPreview } from './HoverPreviewContext';
@@ -631,8 +632,7 @@ function selectIsSettling(args: {
  * `open` to `false`, which unmounts this component's return value — exactly
  * like before. The panel below reimplements only the pieces `ModalShell`
  * provided that a top-anchored dialog still needs: the scrim, `role="dialog"`
- * + `aria-modal`, a capture-phase Escape listener 1-to-1 with `ModalShell`'s
- * own, and click-outside-to-close. The input, cancel button, and filter
+ * + `aria-modal`, the shared Escape layer, and click-outside-to-close. The input, cancel button, and filter
  * button share ModalShell's Tab-cycling helper.
  *
  * Thin `open`-gated wrapper (perf fix, dedupe-api-calls slice unit 1): this
@@ -645,11 +645,7 @@ function selectIsSettling(args: {
  * `CommandPaletteInner`, which this wrapper mounts ONLY when `open` — closed,
  * nothing below this line ever renders, so none of those queries subscribe
  * (no phantom `/api/links` poll on `/trash`, no phantom `/api/trash` on `/`
- * or `/tags/*`). The capture-phase Escape listener stays HERE rather than
- * moving into the inner: it needs to be armed the instant `open` flips true
- * (same render that mounts the inner), and its own `if (!open) return`
- * guard already makes it a no-op while closed, so keeping it in the wrapper
- * is behavior-identical to before the split.
+ * or `/tags/*`).
  */
 export function CommandPalette({ palette }: { palette: ReturnType<typeof useCommandPalette> }) {
   const { open, closePalette } = palette;
@@ -666,23 +662,7 @@ export function CommandPalette({ palette }: { palette: ReturnType<typeof useComm
     if (open) dismissAll();
   }, [open, dismissAll]);
 
-  // Mirrors `ModalShell`'s own capture-phase Escape listener 1-to-1 (see that
-  // component's doc comment for why capture-phase: it must win over
-  // `AppFrame`'s bubble-phase `RowMenuLayer` listener and any other, since
-  // this is always the topmost overlay while open). Not reusing `ModalShell`
-  // itself here — see the component doc comment above for why the shell had
-  // to be reimplemented rather than shared for this layout.
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        closePalette();
-      }
-    };
-    document.addEventListener('keydown', onKeyDown, true);
-    return () => document.removeEventListener('keydown', onKeyDown, true);
-  }, [open, closePalette]);
+  useEscapeLayer(open, closePalette);
 
   if (!open) return null;
 
@@ -899,7 +879,7 @@ function CommandPaletteInner({ palette }: { palette: ReturnType<typeof useComman
   };
 
   return (
-    // biome-ignore lint/a11y/useKeyWithClickEvents: scrim dismiss is pointer-only convenience — Escape (the capture-phase document listener above) is the keyboard-equivalent close path, matching ModalShell's own scrim.
+    // biome-ignore lint/a11y/useKeyWithClickEvents: scrim dismiss is pointer-only convenience — Escape (`useEscapeLayer` above) is the keyboard-equivalent close path, matching ModalShell's own scrim.
     // biome-ignore lint/a11y/noStaticElementInteractions: same — a non-interactive click guard, not a control.
     <div onClick={closePalette} className="silo-modal-layer silo-palette-layer">
       {/* The panel's `onClick` is a stopPropagation guard (keeps the scrim's

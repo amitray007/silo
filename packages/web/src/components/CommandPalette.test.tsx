@@ -1,11 +1,20 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../api/hooks';
 import type { SettingsMap } from '../api/types';
 import { layoutMedia } from '../lib/breakpoints';
+import { useEscapeLayer } from '../lib/useEscapeLayer';
 import {
   githubSourceData,
   hackerNewsSourceData,
@@ -470,6 +479,30 @@ describe('CommandPalette', () => {
     fireEvent.click(screen.getByText('frontend'));
     expect(window.open).not.toHaveBeenCalled();
     await waitFor(() => expect((input as HTMLInputElement).value).toBe('#frontend '));
+  });
+
+  it.each(['dialog', 'alertdialog'])('⌘K and / do nothing while a %s is open', async (role) => {
+    mockFetchByPath({ '/api/links': { links: [] }, '/api/tags': { tags: [] } });
+    await renderPalette();
+    const dialog = document.body.appendChild(document.createElement('div'));
+    dialog.setAttribute('role', role);
+    pressCmdK();
+    fireEvent.keyDown(document, { key: '/' });
+    expect(screen.queryByRole('combobox')).toBeNull();
+    dialog.remove();
+    pressCmdK();
+    expect(screen.getByRole('combobox')).toBeDefined();
+  });
+
+  it('one Escape closes the palette and leaves the layer under it open', async () => {
+    mockFetchByPath({ '/api/links': { links: [] }, '/api/tags': { tags: [] } });
+    const closeUnder = vi.fn();
+    renderHook(() => useEscapeLayer(true, closeUnder));
+    await renderPalette();
+    pressCmdK();
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(closeUnder).not.toHaveBeenCalled();
   });
 
   it('Escape closes the palette', async () => {

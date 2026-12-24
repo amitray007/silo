@@ -401,12 +401,12 @@ describe('AppFrame', () => {
       expect(dialogs[0]?.getAttribute('aria-label')).toMatch(/edit/i);
     });
 
-    it('allows search from the Settings modal', () => {
+    it('⌘K does nothing while the Settings modal is open', () => {
       mockAppFrameFetch();
       renderAppFrame();
       fireEvent.click(screen.getByRole('link', { name: /settings/i }));
       pressCmdK();
-      expect(screen.getByRole('dialog', { name: 'Command palette' })).toBeDefined();
+      expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
       expect(screen.getByRole('dialog', { name: 'Settings' })).toBeDefined();
     });
 

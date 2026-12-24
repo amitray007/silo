@@ -18,6 +18,12 @@ import { isTextEntryElement } from './usePasteCapture';
 // actually keeps the list from blanking between keystrokes.
 const SEARCH_DEBOUNCE_MS = 120;
 
+function isOtherDialogOpen(): boolean {
+  return Boolean(
+    document.querySelector('[role="dialog"]:not(.silo-palette), [role="alertdialog"]'),
+  );
+}
+
 /**
  * The command palette's own interaction state (plan 024) — deliberately
  * SEPARATE from `useOmnibarState`: the palette and the omnibar are two
@@ -68,6 +74,7 @@ export function useCommandPalette() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (isTextEntryElement(event.target) || isTextEntryElement(document.activeElement)) return;
+      if (isOtherDialogOpen()) return;
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         openPalette();
