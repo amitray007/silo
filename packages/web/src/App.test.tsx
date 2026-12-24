@@ -157,6 +157,10 @@ describe('session loss', () => {
     expect(heading.isConnected).toBe(true);
     expect(password.isConnected).toBe(true);
 
+    act(() => password.blur());
+    fireEvent.keyDown(document.body, { key: 'k', metaKey: true });
+    expect(document.querySelector('.silo-palette')).toBeNull();
+
     const before = listCalls();
     fireEvent.change(password, { target: { value: 'secret' } });
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));

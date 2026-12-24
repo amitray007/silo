@@ -20,7 +20,9 @@ const SEARCH_DEBOUNCE_MS = 120;
 
 function isOtherDialogOpen(): boolean {
   return Boolean(
-    document.querySelector('[role="dialog"]:not(.silo-palette), [role="alertdialog"]'),
+    document.querySelector(
+      '[role="dialog"]:not(.silo-palette), [role="alertdialog"], dialog[open]',
+    ),
   );
 }
 
