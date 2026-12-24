@@ -22,3 +22,10 @@ it.each([
 ])('draws %j', (source) => {
   expect(diagramLoadsResources(source)).toBe(false);
 });
+
+it('checks a large source quickly', () => {
+  const start = performance.now();
+  expect(diagramLoadsResources('@{ '.repeat(300_000))).toBe(false);
+  expect(diagramLoadsResources('style '.repeat(150_000))).toBe(false);
+  expect(performance.now() - start).toBeLessThan(1_000);
+});
