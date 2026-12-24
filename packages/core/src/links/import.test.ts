@@ -105,6 +105,60 @@ describeIfPg('importLinks (integration)', () => {
     });
   });
 
+  describe('restored history on new rows', () => {
+    it('keeps createdAt, titleSource, source, the full-text floor and the source kind', async () => {
+      await ops.importLinks(
+        envelope([
+          {
+            url: 'https://example.com/import-history',
+            sourceKind: 'hacker_news',
+            sourceData: { kind: 'link' },
+            title: 'Page title',
+            titleSource: 'page',
+            source: 'raycast',
+            createdAt: '2024-03-01T10:00:00.000Z',
+            captureStatus: 'full',
+            extractedText: 'saved text',
+          },
+        ]),
+      );
+      const link = await linkOps.findByCanonicalUrl('https://example.com/import-history');
+      expect(link).toMatchObject({
+        createdAt: new Date('2024-03-01T10:00:00.000Z'),
+        titleSource: 'page',
+        source: 'raycast',
+        enrichFloorStatus: 'full',
+        sourceKind: 'hacker_news',
+      });
+
+      const { exportLinks } = await import('./export.js');
+      const exported = JSON.parse((await exportLinks()).body) as { links: { url: string }[] };
+      expect(exported.links.find((l) => l.url === link?.url)).toMatchObject({ source: 'raycast' });
+    });
+
+    it('drops bad or future values without dropping the link', async () => {
+      const before = Date.now() - 60_000;
+      const result = await ops.importLinks(
+        envelope([
+          {
+            url: 'https://example.com/import-bad-history',
+            sourceKind: 'link',
+            source: 'nowhere',
+            titleSource: 7,
+            captureStatus: 'full',
+            createdAt: '2999-01-01T00:00:00.000Z',
+          },
+        ]),
+      );
+      expect(result.created).toBe(1);
+      const link = await linkOps.findByCanonicalUrl('https://example.com/import-bad-history');
+      expect(link?.source).toBe('unknown');
+      expect(link?.enrichFloorStatus).toBeNull();
+      expect(link?.createdAt.getTime()).toBeGreaterThan(before);
+      expect(link?.createdAt.getTime()).toBeLessThan(Date.now() + 60_000);
+    });
+  });
+
   describe('envelope validation', () => {
     it('version: 2 throws InvalidImportError', async () => {
       await expect(ops.importLinks({ version: 2, links: [] })).rejects.toThrow(

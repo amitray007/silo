@@ -216,8 +216,8 @@ export {
 // against these.
 export type { Db, Executor, Tx } from './links/executor.js';
 // Export (export-JSON-YAML-CSV slice, U1): exportLinks reads the full live
-// library (trash excluded) and serializes it to JSON (default, lossless),
-// YAML (same object, lossless), or CSV (flat partial view — drops
+// library (trash excluded) and serializes it to JSON (default),
+// YAML (same object), or CSV (flat partial view — drops
 // sourceData/extractedText). One shared row->object mapper backs all three
 // serializers so they can never drift on which fields exist. See
 // export.ts's doc comments for the format-by-format contract.

@@ -121,6 +121,10 @@ export type CreateLinkInput = {
    * (contrast: `origin` is agent-sticky).
    */
   source?: CaptureSource;
+  /** Restored history (import). Applied to a new row only; a dedup merge keeps the row's own. */
+  createdAt?: Date;
+  titleSource?: Link['titleSource'];
+  enrichFloorStatus?: Link['captureStatus'];
 };
 
 /**
@@ -432,8 +436,10 @@ export async function createLink(input: CreateLinkInput): Promise<Link> {
           url: input.url,
           canonicalUrl: storedCanonicalUrl,
           title: input.title,
-          // An explicit title (import, agent) is the owner's: enrichment must not replace it.
-          ...(input.title !== undefined ? { titleSource: 'user' as const } : {}),
+          // Unless the caller says otherwise, an explicit title is the owner's: enrichment keeps it.
+          titleSource: input.titleSource ?? (input.title !== undefined ? 'user' : 'page'),
+          createdAt: input.createdAt,
+          enrichFloorStatus: input.enrichFloorStatus,
           description: input.description,
           imageUrl: input.imageUrl,
           siteName: input.siteName,
