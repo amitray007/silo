@@ -103,4 +103,15 @@ describe('toast edit card', () => {
     save(shadow);
     expect(sentDiffs()).toEqual([]);
   });
+
+  it('keeps typing in the card away from the page shortcuts', async () => {
+    const note = openCard(await renderInPage(payload));
+    const pageShortcut = vi.fn();
+    document.addEventListener('keydown', pageShortcut);
+    note.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', bubbles: true, composed: true }));
+    expect(pageShortcut).not.toHaveBeenCalled();
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', bubbles: true }));
+    expect(pageShortcut).toHaveBeenCalledOnce();
+    document.removeEventListener('keydown', pageShortcut);
+  });
 });

@@ -633,6 +633,11 @@ function renderToast(payload: ToastPayload): void {
       }
     });
 
+    // The page sees typing here as keys on a plain element, so its own shortcuts would run.
+    for (const type of ['keydown', 'keypress', 'keyup']) {
+      wrapper.addEventListener(type, (event) => event.stopPropagation());
+    }
+
     actionsRow.append(discardBtn, saveBtn);
     wrapper.append(header, titleEl, urlEl, noteEl, tagSection, statusEl, actionsRow);
     card.appendChild(wrapper);
