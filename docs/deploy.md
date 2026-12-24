@@ -61,7 +61,8 @@ docker compose -f docker-compose.prod.yml up --build
 | `SILO_SESSION_SECRET` | api | cookie-signing secret (falls back to `SILO_APP_PASSWORD` if unset) |
 | `SILO_SECRET_KEY` | api | optional; encrypts AI provider keys at rest (`openssl rand -base64 32`). Unset: AI features cannot be set up; everything else works |
 | `SILO_SECRET_KEY_PREVIOUS` | api | only during key rotation (see below) |
-| `SILO_PUBLIC_MCP_URL` | api | the exact MCP URL the "Copy config" button hands out (see below) |
+| `SILO_PUBLIC_MCP_URL` | api and mcp | the exact MCP URL the "Copy config" button hands out (see below), and the address the mcp container advertises for OAuth. Use the same value on both |
+| `SILO_PUBLIC_API_URL` | mcp | the public address of the api container, for example `https://silo.<domain>`. OAuth sign-in needs it |
 | `SILO_DATA_DIR` | api | where silo keeps non-database files; read aloud caches its voice models in `tts-cache/` here (about 0.6 GB for both engines). The compose file sets `/data` and mounts the `silo-data` volume; without a volume the models download again after each redeploy |
 | `SILO_MCP_ALLOWED_HOSTS` | mcp | your mcp hostname(s), comma-separated — REQUIRED behind a proxy (see below) |
 | `SILO_READER_THREADS` | api (runs the worker) | optional; how many Reader threads parse captured pages (1 to 8). Defaults to one fewer than the CPUs, between 1 and 3; each thread uses up to about 300 MB of RAM. A page's Reader deadline scales with its size, from 5 s up to 20 s |
@@ -91,7 +92,7 @@ its own domain:
    `CREATE EXTENSION vector`, which plain `postgres` can't.
 
 2. **api service** — build this repo's `Dockerfile`.
-   - Command: `sh -c "pnpm --filter @silo/db run db:migrate && pnpm exec tsx packages/app/src/api-main.ts"`
+   - Command: `sh -c "pnpm --filter @silo/db run db:migrate && pnpm --filter @silo/app run start:api"`
    - Domain: `silo.<domain>` → container port **8787**.
    - Env: `DATABASE_URL`, `HOST=0.0.0.0`, `SILO_APP_PASSWORD`,
      `SILO_SESSION_SECRET`, `SILO_API_TOKEN`, and `SILO_PUBLIC_MCP_URL`
@@ -102,7 +103,7 @@ its own domain:
      after every redeploy. The mcp service does not need it.
 
 3. **mcp service** — same image.
-   - Command: `pnpm exec tsx packages/app/src/mcp-http-main.ts`
+   - Command: `pnpm --filter @silo/app run start:mcp-http`
    - Domain: `mcp.silo.<domain>` → container port **8788**.
    - Env: `DATABASE_URL`, `SILO_API_TOKEN` (**required** — the listener refuses
      to start without it), `SILO_MCP_HTTP_HOST=0.0.0.0`, and
@@ -110,6 +111,9 @@ its own domain:
      if you miss it: behind Traefik the incoming `Host` header is your public
      hostname with **no port**, and the MCP SDK's DNS-rebinding protection
      rejects any host it wasn't told to trust. List your mcp hostname(s) here.
+     For OAuth connectors also set `SILO_PUBLIC_MCP_URL` (the same value as on the api
+     service) and `SILO_PUBLIC_API_URL=https://silo.<domain>`; without them the listener
+     advertises a localhost address and sign-in fails.
 
 4. **DNS** — point both `silo.<domain>` and `mcp.silo.<domain>` at your Dokploy
    host. Traefik terminates TLS for both; the containers speak plain HTTP
@@ -157,6 +161,18 @@ into the config after copying.
   project's current scale.
 
 See `.env.example` for the full annotated env surface.
+
+### Move an old local database
+
+The local `docker-compose.yml` once mounted its volume (`silo-pgdata`) at a path that Postgres 18
+refuses. It now uses a new volume, `silo-pg18data`, and does not touch the old one. To bring old
+data over, dump it from the container that still opens it, then load it into the new one:
+
+```bash
+docker exec <old-container> pg_dump -U silo -Fc silo > silo.dump
+pnpm db:up
+docker exec -i silo-postgres pg_restore -U silo -d silo --clean --if-exists < silo.dump
+```
 
 ## Optional rendered Reader
 

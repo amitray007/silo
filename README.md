@@ -157,7 +157,8 @@ Notes:
 - In `pnpm dev`, Vite proxies `/api/*` to the API, so there is no CORS setup.
 - The local API listens on loopback only and has no login. It is for you alone.
 - No Docker? Any Postgres with the `vector` extension works. Set `DATABASE_URL` and skip
-  `pnpm db:up`. The first migration runs `CREATE EXTENSION vector`.
+  `pnpm db:up`. If you used an older checkout, see
+  [Move an old local database](docs/deploy.md#move-an-old-local-database). The first migration runs `CREATE EXTENSION vector`.
 
 ## Connect an agent (MCP)
 

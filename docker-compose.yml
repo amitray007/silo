@@ -39,7 +39,9 @@ services:
     ports:
       - '127.0.0.1:5432:5432'
     volumes:
-      - silo-pgdata:/var/lib/postgresql/data
+      # Postgres 18 keeps its data in a version folder under this path and refuses to start
+      # on a volume mounted at the older .../data path.
+      - silo-pg18data:/var/lib/postgresql
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U silo -d silo']
       interval: 2s
@@ -47,7 +49,7 @@ services:
       retries: 15
 
 volumes:
-  silo-pgdata:
+  silo-pg18data:
 
 # Local dev runs silo on the host, not in this compose file. Read aloud voice models are cached
 # under SILO_DATA_DIR (default ~/.local/state/silo/tts-cache). A containerised silo mounts a
