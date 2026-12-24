@@ -260,7 +260,9 @@ export async function recordEnrichment(
       captureStatus: sql`case when not (${completedRequest}) then 'enriching'::capture_status
         when ${links.readerSource} = 'extension' and length(coalesce(${links.extractedText}, '')) >= ${FULL_TEXT_THRESHOLD} then 'full'::capture_status
         when ${links.enrichFloorStatus} = 'full' then 'full'::capture_status else ${parsed.status}::capture_status end`,
-      enrichFloorStatus: sql`case when ${completedRequest} then null else ${links.enrichFloorStatus} end`,
+      enrichFloorStatus: sql`case when ${completedRequest} then null
+        when ${links.captureStatus} = 'full' or ${links.enrichFloorStatus} = 'full' or ${parsed.status}::capture_status = 'full' then 'full'::capture_status
+        else ${links.enrichFloorStatus} end`,
       enrichFields: sql`case when ${completedRequest} then null else ${links.enrichFields} end`,
       sourceKind: sql`coalesce(${parsed.sourceData?.kind ?? null}, ${links.sourceKind})`,
       sourceData: sql`coalesce(${sourceDataJson}::jsonb, ${links.sourceData})`,
