@@ -59,6 +59,13 @@ describeIfPg('oauth core logic (integration)', () => {
     await rawDb.delete(oauthClients);
   });
 
+  /** Moves every client and token creation time past the retention period. */
+  async function ageEverything(days = 91) {
+    const createdAt = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+    await rawDb.update(accessTokens).set({ createdAt });
+    await rawDb.update(oauthClients).set({ createdAt });
+  }
+
   async function registerClient(name = 'Claude') {
     return ops.registerOAuthClient({
       clientName: name,
@@ -460,6 +467,44 @@ describeIfPg('oauth core logic (integration)', () => {
   });
 
   describe('rotateRefreshToken', () => {
+    it('gives two concurrent refreshes of one token the same successor pair', async () => {
+      const client = await registerClient();
+      const issued = await ops.issueOAuthTokens({ clientId: client.id, resource: RESOURCE });
+      const request = {
+        refreshToken: issued.refreshToken,
+        clientId: client.id,
+        resource: RESOURCE,
+      };
+
+      const results = await Promise.all(
+        Array.from({ length: 5 }, () => ops.rotateRefreshToken(request)),
+      );
+
+      expect(new Set(results.map((r) => r?.refreshToken)).size).toBe(1);
+      expect(results[0]).not.toBeNull();
+    });
+
+    it('erases raw successor tokens once the grace window has ended', async () => {
+      const client = await registerClient();
+      const issued = await ops.issueOAuthTokens({ clientId: client.id, resource: RESOURCE });
+      await ops.rotateRefreshToken({
+        refreshToken: issued.refreshToken,
+        clientId: client.id,
+        resource: RESOURCE,
+      });
+      const oldRow = eq(accessTokens.tokenHash, ops.hashToken(issued.refreshToken));
+      await rawDb
+        .update(accessTokens)
+        .set({ expiresAt: new Date(Date.now() - 1000) })
+        .where(oldRow);
+
+      await ops.clearExpiredSuccessors();
+
+      const [row] = await rawDb.select().from(accessTokens).where(oldRow);
+      expect(row?.successorAccessToken).toBeNull();
+      expect(row?.successorRefreshToken).toBeNull();
+    });
+
     it('issues a fresh pair; the old access token stops authenticating immediately', async () => {
       const client = await registerClient();
       const issued = await ops.issueOAuthTokens({ clientId: client.id, resource: RESOURCE });
@@ -662,6 +707,40 @@ describeIfPg('oauth core logic (integration)', () => {
     });
   });
 
+  describe('unused client cap', () => {
+    async function seedUnusedClients(createdAt: Date) {
+      await rawDb.insert(oauthClients).values(
+        Array.from({ length: ops.MAX_UNUSED_OAUTH_CLIENTS }, (_, i) => ({
+          id: `cli_seed_${i}`,
+          name: `Seed ${i}`,
+          redirectUris: ['https://example.com/cb'],
+          grantTypes: ['authorization_code'],
+          createdAt: new Date(createdAt.getTime() + i),
+        })),
+      );
+    }
+
+    it('deletes the oldest unused client that is over an hour old', async () => {
+      await seedUnusedClients(new Date(Date.now() - 2 * 60 * 60 * 1000));
+      const added = await registerClient('One More');
+
+      expect(await ops.getOAuthClient(added.id)).not.toBeNull();
+      expect(await ops.getOAuthClient('cli_seed_0')).toBeNull();
+      expect(await rawDb.select().from(oauthClients)).toHaveLength(ops.MAX_UNUSED_OAUTH_CLIENTS);
+    });
+
+    it('refuses a registration when every unused client is new', async () => {
+      await seedUnusedClients(new Date());
+      await expect(registerClient('One More')).rejects.toThrow(ops.OAuthClientLimitError);
+    });
+
+    it('does not count a client that holds a token', async () => {
+      await seedUnusedClients(new Date());
+      await ops.issueOAuthTokens({ clientId: 'cli_seed_0', resource: RESOURCE });
+      await expect(registerClient('One More')).resolves.toMatchObject({ name: 'One More' });
+    });
+  });
+
   describe('listOAuthClientsForOwner', () => {
     it('dedups multiple cli_ registrations under the same (case-insensitive) name into one group', async () => {
       // Since DCR dedup (oauth-dcr-dedup-and-cleanup slice), registerClient
@@ -749,33 +828,16 @@ describeIfPg('oauth core logic (integration)', () => {
       expect(groupAfter?.grantedAt.getTime()).toBe(registeredAt?.getTime());
     });
 
-    it('excludes non-expired-only count correctly when a token has expired', async () => {
-      const client = await registerClient('Claude');
-      const issued = await ops.issueOAuthTokens({ clientId: client.id, resource: RESOURCE });
-      const hash = createHash('sha256').update(issued.accessToken).digest('hex');
-      await rawDb
-        .update(accessTokens)
-        .set({ expiresAt: new Date(Date.now() - 1000) })
-        .where(eq(accessTokens.tokenHash, hash));
-
-      // Review fix M1: a group with zero active tokens is dropped entirely
-      // (consistent with revoke making an app disappear), so it no longer
-      // shows up in the list at all rather than appearing with a 0 count.
-      const groups = await ops.listOAuthClientsForOwner();
-      expect(groups.find((g) => g.clientName === 'Claude')).toBeUndefined();
-    });
-
-    it('hides an app whose only token has expired, but shows one with an active token (M1)', async () => {
+    it('hides an app whose tokens have all expired, but shows one with an active token (M1)', async () => {
       const expiredOnly = await registerClient('Expired App');
-      const issuedExpired = await ops.issueOAuthTokens({
+      await ops.issueOAuthTokens({
         clientId: expiredOnly.id,
         resource: RESOURCE,
       });
-      const expiredHash = createHash('sha256').update(issuedExpired.accessToken).digest('hex');
       await rawDb
         .update(accessTokens)
         .set({ expiresAt: new Date(Date.now() - 1000) })
-        .where(eq(accessTokens.tokenHash, expiredHash));
+        .where(eq(accessTokens.clientId, expiredOnly.id));
 
       const active = await registerClient('Active App');
       await ops.issueOAuthTokens({ clientId: active.id, resource: RESOURCE });
@@ -797,6 +859,32 @@ describeIfPg('oauth core logic (integration)', () => {
 
       const groups = await ops.listOAuthClientsForOwner();
       expect(groups.map((g) => g.clientName)).toEqual(['Newer App', 'Older App']);
+    });
+  });
+
+  describe('manual token list', () => {
+    it('neither lists nor revokes an OAuth row', async () => {
+      const client = await registerClient();
+      await ops.issueOAuthTokens({ clientId: client.id, resource: RESOURCE });
+      const { listAccessTokens, revokeAccessToken } = await import('./tokens.js');
+      const rows = await rawDb.select().from(accessTokens);
+
+      expect(await listAccessTokens()).toEqual([]);
+      expect(await revokeAccessToken(rows[0]?.id ?? '')).toBe(false);
+      expect(await rawDb.select().from(accessTokens)).toHaveLength(2);
+    });
+
+    it('lists an app that holds only a refresh token', async () => {
+      const client = await registerClient();
+      await ops.issueOAuthTokens({ clientId: client.id, resource: RESOURCE });
+      await rawDb
+        .update(accessTokens)
+        .set({ expiresAt: new Date(Date.now() - 1000) })
+        .where(eq(accessTokens.kind, 'oauth_access'));
+
+      const groups = await ops.listOAuthClientsForOwner();
+
+      expect(groups).toMatchObject([{ clientIds: [client.id], activeTokenCount: 0 }]);
     });
   });
 
@@ -848,8 +936,8 @@ describeIfPg('oauth core logic (integration)', () => {
       expect(await ops.authenticateOAuthToken(chatgptIssued.accessToken, RESOURCE)).toBe(false);
 
       const remaining = await rawDb.select().from(accessTokens);
-      expect(remaining).toHaveLength(1);
-      expect(remaining[0]?.kind).toBe('bearer');
+      const live = remaining.filter((row) => !row.expiresAt || row.expiresAt > new Date());
+      expect(live.map((row) => row.kind)).toEqual(['bearer']);
     });
   });
 
@@ -900,7 +988,8 @@ describeIfPg('oauth core logic (integration)', () => {
       const live = await ops.issueOAuthTokens({ clientId: other.id, resource: RESOURCE });
 
       const counts = await ops.cleanupExpiredOAuth();
-      expect(counts.tokens).toBe(2);
+      // The newest row of the expired client stays as its last-token record.
+      expect(counts.tokens).toBe(1);
 
       expect(await ops.authenticateOAuthToken(expiring.accessToken, RESOURCE)).toBe(false);
       expect(await ops.authenticateOAuthToken(live.accessToken, RESOURCE)).toBe(true);
@@ -953,17 +1042,40 @@ describeIfPg('oauth core logic (integration)', () => {
       expect(replay?.accessToken).toBe(rotated?.accessToken);
     });
 
-    it('removes an orphaned client (zero remaining tokens/codes) after its tokens expire', async () => {
+    it('keeps an expired client for 90 days after its last token, then removes it', async () => {
       const client = await registerClient('Orphan-to-be');
       await ops.issueOAuthTokens({ clientId: client.id, resource: RESOURCE });
       await forceExpired(client.id, 'oauth_access');
       await forceExpired(client.id, 'oauth_refresh');
 
-      const counts = await ops.cleanupExpiredOAuth();
-      expect(counts.tokens).toBe(2);
-      expect(counts.clients).toBe(1);
+      await rawDb
+        .update(oauthClients)
+        .set({ createdAt: new Date(Date.now() - 200 * 24 * 60 * 60 * 1000) });
+      await ops.cleanupExpiredOAuth();
+      expect(await ops.getOAuthClient(client.id)).not.toBeNull();
 
+      await ageEverything();
+      const counts = await ops.cleanupExpiredOAuth();
+      expect(counts.clients).toBe(1);
       expect(await ops.getOAuthClient(client.id)).toBeNull();
+    });
+
+    it('keeps a revoked client that registered long ago but had a recent token', async () => {
+      const client = await registerClient('Revoked');
+      await rawDb
+        .update(oauthClients)
+        .set({ createdAt: new Date(Date.now() - 200 * 24 * 60 * 60 * 1000) });
+      await ops.issueOAuthTokens({ clientId: client.id, resource: RESOURCE });
+      await ops.revokeOAuthClient(client.id);
+      await ops.cleanupExpiredOAuth();
+
+      expect(await ops.getOAuthClient(client.id)).not.toBeNull();
+    });
+
+    it('keeps a new client that never got a token', async () => {
+      const client = await registerClient('Fresh');
+      await ops.cleanupExpiredOAuth();
+      expect(await ops.getOAuthClient(client.id)).not.toBeNull();
     });
 
     it('does NOT remove a client that still has a live (unexpired) token', async () => {
@@ -1004,6 +1116,7 @@ describeIfPg('oauth core logic (integration)', () => {
         .update(oauthCodes)
         .set({ expiresAt: new Date(Date.now() - 1000) })
         .where(eq(oauthCodes.code, code));
+      await ageEverything();
 
       const counts = await ops.cleanupExpiredOAuth();
       expect(counts.codes).toBe(1);
@@ -1027,6 +1140,7 @@ describeIfPg('oauth core logic (integration)', () => {
 
       // The original client has a live token; the duplicate has none at all.
       await ops.issueOAuthTokens({ clientId: client.id, resource: RESOURCE });
+      await ageEverything();
 
       const counts = await ops.cleanupExpiredOAuth();
       // The duplicate has zero references from the start — it's orphaned

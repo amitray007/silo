@@ -69,7 +69,7 @@ call, no shared signing key.
 |---|---|---|---|
 | GET | `/.well-known/oauth-authorization-server` | api | RFC 8414 authorization-server metadata |
 | GET | `/.well-known/oauth-protected-resource` | mcp | RFC 9728 protected-resource metadata |
-| POST | `/oauth/register` | api | RFC 7591 dynamic client registration |
+| POST | `/oauth/register` | api | RFC 7591 dynamic client registration (limits below) |
 | GET / POST | `/oauth/authorize` | api | Login (if needed) + consent screen; approve/deny |
 | POST | `/oauth/token` | api | Token endpoint — `authorization_code` and `refresh_token` grants |
 | POST | `/mcp` | mcp | The MCP endpoint itself — accepts `oat_…` (OAuth) and legacy `silo_…` bearers |
@@ -78,6 +78,12 @@ All six are reachable through the reverse proxy **unauthenticated** — they're 
 itself, not something the handshake gates. The well-known and OAuth routes emit wildcard CORS
 (`Access-Control-Allow-Origin: *` + `OPTIONS`) since ChatGPT's discovery runs from a browser
 origin; this is a separate CORS path from `/api/*`'s allowlist-based CORS and does not loosen it.
+
+Registration limits: `redirect_uri` 2,048 characters, `client_name` 200, `grant_types` 10
+entries, and at most 200 clients with no token or code (the oldest one over an hour old makes
+room, otherwise `429`). `/oauth/token` answers `invalid_client` for an unknown `client_id`. The
+consent page shows the redirect host and says the client name is unverified. The manual token
+list and its revoke act only on `silo_` tokens.
 
 ## Token model
 
@@ -119,7 +125,7 @@ Managed in **Settings → API / MCP**, below the existing manual-token managemen
 Claude/ChatGPT re-run Dynamic Client Registration on every connect (fresh `client_id` each
 time), the list **dedups by client name** (case-insensitive) — dozens of registrations collapse
 into one "Claude" / "ChatGPT" row showing granted date, last-used, active token count, and a
-`(N connections)` note when re-registration happened more than once. Each row has **Revoke**
-(deletes every token under every `client_id` in that group); there's also a **Revoke all**
-action. Revoking deletes tokens only — the `oauth_clients` row may remain (harmless, no tokens
-attached). Revoking never touches the legacy `silo_…` manual-bearer tokens.
+`(N connections)` note when re-registration happened more than once. An app is
+listed while it holds any unexpired access or refresh token. Each row has **Revoke**
+(expires every token under every `client_id` in that group); there's also a **Revoke all**
+action. The expired rows record when the client last had a token. Revoking never touches the legacy `silo_…` manual-bearer tokens.

@@ -9,7 +9,7 @@
  * `singletonSeconds`, try/catch-swallow handler).
  */
 
-import { cleanupExpiredOAuth } from '@silo/core';
+import { cleanupExpiredOAuth, clearExpiredSuccessors } from '@silo/core';
 import type { PgBoss } from 'pg-boss';
 
 /** The queue name pg-boss schedules + works this job under. */
@@ -24,6 +24,22 @@ export const OAUTH_CLEANUP_QUEUE = 'oauth-cleanup';
  */
 export const OAUTH_CLEANUP_CRON = '43 3 * * *';
 
+/** Every minute, so a raw successor token outlives its grace window only briefly. */
+export const OAUTH_SUCCESSOR_SWEEP_QUEUE = 'oauth-successor-sweep';
+export const OAUTH_SUCCESSOR_SWEEP_CRON = '* * * * *';
+
+async function registerSuccessorSweep(boss: PgBoss): Promise<void> {
+  await boss.createQueue(OAUTH_SUCCESSOR_SWEEP_QUEUE);
+  await boss.schedule(OAUTH_SUCCESSOR_SWEEP_QUEUE, OAUTH_SUCCESSOR_SWEEP_CRON, {}, { tz: 'UTC' });
+  await boss.work(OAUTH_SUCCESSOR_SWEEP_QUEUE, { batchSize: 1 }, async () => {
+    try {
+      await clearExpiredSuccessors();
+    } catch (error) {
+      console.error('[silo/worker] oauth-successor-sweep: job failed:', error);
+    }
+  });
+}
+
 /**
  * Runs one cleanup pass and logs the result (counts only — never token or
  * client values, per the no-secret-logging rule). Wrapped by the caller in a
@@ -34,7 +50,7 @@ export const OAUTH_CLEANUP_CRON = '43 3 * * *';
 export async function runOAuthCleanup(): Promise<void> {
   const counts = await cleanupExpiredOAuth();
   console.log(
-    `[silo/worker] oauth-cleanup: removed ${counts.codes} expired code(s), ${counts.tokens} expired token(s), ${counts.clients} orphaned client(s).`,
+    `[silo/worker] oauth-cleanup: removed ${counts.codes} expired code(s), ${counts.tokens} expired token(s), ${counts.clients} unused client(s).`,
   );
 }
 
@@ -59,6 +75,7 @@ export async function runOAuthCleanup(): Promise<void> {
  * scheduling layer.
  */
 export async function registerOAuthCleanupJob(boss: PgBoss): Promise<void> {
+  await registerSuccessorSweep(boss);
   await boss.createQueue(OAUTH_CLEANUP_QUEUE);
   await boss.schedule(
     OAUTH_CLEANUP_QUEUE,

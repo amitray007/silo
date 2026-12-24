@@ -24,6 +24,8 @@ export { DLQ_ALERT_CRON, DLQ_ALERT_QUEUE, registerDlqAlertJob } from './dlq-aler
 export {
   OAUTH_CLEANUP_CRON,
   OAUTH_CLEANUP_QUEUE,
+  OAUTH_SUCCESSOR_SWEEP_CRON,
+  OAUTH_SUCCESSOR_SWEEP_QUEUE,
   registerOAuthCleanupJob,
   runOAuthCleanup,
 } from './oauth-cleanup.js';

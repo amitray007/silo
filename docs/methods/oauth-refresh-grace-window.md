@@ -6,6 +6,10 @@ well-behaved connector (Claude/ChatGPT) does not get `invalid_grant` — and thu
 response. This is the highest-likelihood root cause of the reported next-day
 expiry (see the three-reviewer audit: correctness Finding #1).
 
+> **Current behaviour.** Rotation locks the old refresh row, so concurrent refreshes get one
+> successor pair. Raw successor tokens are erased once the window ends, on the next rotation
+> or by the `oauth-successor-sweep` job (every minute).
+
 **Builder:** Sonnet. **Branch:** `feat/palette-fixes-and-delete-tag` (keep the
 existing MCP-rename WIP untouched; stage only the files this slice touches).
 

@@ -1,5 +1,6 @@
 import {
   consumeAuthCode,
+  getOAuthClient,
   issueOAuthTokens,
   normalizeResourceParam,
   rotateRefreshToken,
@@ -156,6 +157,12 @@ export function registerOAuthTokenRoutes(app: Hono): void {
     }
 
     const grantType = form.get('grant_type');
+    const clientId = form.get('client_id');
+
+    // `invalid_client` tells an app to register again; `invalid_grant` does not.
+    if (clientId && !(await getOAuthClient(clientId))) {
+      return tokenError(c, 'invalid_client', 'Unknown client_id');
+    }
 
     if (grantType === 'authorization_code') {
       return handleAuthorizationCodeGrant(c, form);

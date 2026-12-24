@@ -63,6 +63,7 @@ describeIfPg('registerScheduledJobs (integration)', () => {
     expect(await scheduleRowCount(jobsMod.SWEEP_ENRICHING_QUEUE)).toBe(1);
     expect(await scheduleRowCount(jobsMod.DLQ_ALERT_QUEUE)).toBe(1);
     expect(await scheduleRowCount(jobsMod.OAUTH_CLEANUP_QUEUE)).toBe(1);
+    expect(await scheduleRowCount(jobsMod.OAUTH_SUCCESSOR_SWEEP_QUEUE)).toBe(1);
     expect(await scheduleRowCount('reader-backfill')).toBe(1);
   });
 

@@ -139,6 +139,27 @@ describeIfPg('POST /oauth/register (DCR, MCP OAuth slice U2)', () => {
     expect(body.error).toBe('invalid_client_metadata');
   });
 
+  it.each([
+    [
+      'redirect_uri over 2,048 characters',
+      { redirect_uris: [`https://a.example/${'x'.repeat(2048)}`] },
+    ],
+    ['client_name over 200 characters', { client_name: 'n'.repeat(201) }],
+    ['more than 10 grant_types', { grant_types: Array(11).fill('authorization_code') }],
+  ])('%s: 400', async (_label, override) => {
+    const { app } = harness.mod();
+    const res = await app.request('/oauth/register', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        client_name: 'Claude',
+        redirect_uris: ['https://claude.ai/cb'],
+        ...override,
+      }),
+    });
+    expect(res.status).toBe(400);
+  });
+
   it('token_endpoint_auth_method other than none: 400 invalid_client_metadata', async () => {
     const res = await register({
       client_name: 'Confidential Client',
