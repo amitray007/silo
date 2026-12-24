@@ -128,7 +128,13 @@ function LoginOverlay() {
   useEscapeLayer(true, keepOpen);
   useOverlayHistory(true, keepOpen);
   return (
-    <dialog ref={ref} className="silo-login-overlay" aria-label="Log in again">
+    <dialog
+      ref={ref}
+      className="silo-login-overlay"
+      aria-label="Log in again"
+      // Android's Back closes a native dialog whatever the page says, so it opens again.
+      onClose={() => ref.current?.showModal()}
+    >
       <LoginGate />
     </dialog>
   );

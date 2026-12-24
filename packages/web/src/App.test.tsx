@@ -157,6 +157,11 @@ describe('session loss', () => {
     expect(heading.isConnected).toBe(true);
     expect(password.isConnected).toBe(true);
 
+    const dialog = password.closest('dialog') as HTMLDialogElement;
+    dialog.open = false;
+    fireEvent(dialog, new Event('close'));
+    expect(dialog.open).toBe(true);
+
     act(() => password.blur());
     fireEvent.keyDown(document.body, { key: 'k', metaKey: true });
     expect(document.querySelector('.silo-palette')).toBeNull();
