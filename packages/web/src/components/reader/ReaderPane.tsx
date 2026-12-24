@@ -331,7 +331,7 @@ function ReaderArticle({
           </div>
         </div>
       )}
-      {video && <ReaderPlayer embed={video} url={link.url} />}
+      {video && <ReaderPlayer key={video.src} embed={video} url={link.url} />}
       <h2>{link.title ?? deriveTitleFromUrl(link.url)}</h2>
       <YouTubeStats source={link.sourceData} />
       <ReaderMeta key={link.id} link={link} trashed={trashed} />
