@@ -1201,12 +1201,6 @@ export const tagSearchVector = sql`to_tsvector('english', coalesce((
  * tags join the GIN-indexed `search_vector` path instead — deliberately not
  * built now (adds a write-side trigger to keep in sync, out of scope for this
  * increment).
- *
- * 4th param `opts` (`SearchInternalOptions`, see its doc comment): internal-
- * only, not part of the public API/MCP surface. Currently carries `ftsOnly`,
- * used exclusively by `findRelated` (`related.ts`) to force FTS/tag-vector-
- * only matching for its per-term topical-overlap search. Optional and
- * defaulted, so every existing 3-arg call site is unaffected.
  */
 export type SearchFilter = {
   tag?: string;
@@ -1230,27 +1224,10 @@ export type SearchFilter = {
   sort?: 'relevance' | 'newest' | 'oldest';
 };
 
-/**
- * Internal-only options for `search()` (NOT part of the public API/MCP
- * surface): a 4th, optional parameter so `findRelated` (`related.ts`) can
- * reach `runUnionSearch`'s `ftsOnly` option without a new positional param
- * disturbing any existing caller. `findRelated`'s per-term topical-overlap
- * search must match ONLY via FTS/tag-vector (topical, stopword-aware) — the
- * trigram substring side would otherwise `ILIKE`-match a short/common title
- * term against unrelated rows and flood the overlap aggregation with noise
- * (see `UnionSearchOptions.ftsOnly` in `search-query.ts`). The API/MCP
- * `search` tools call `search(query, filter, page)` and never pass this —
- * `ftsOnly` stays an internal core concern.
- */
-export type SearchInternalOptions = {
-  ftsOnly?: boolean;
-};
-
 export async function search(
   query: string,
   filter: SearchFilter = {},
   page: PageParams = {},
-  opts: SearchInternalOptions = {},
 ): Promise<SearchPage> {
   const tag = filter.tag;
   const sort = filter.sort ?? 'relevance';
@@ -1309,7 +1286,6 @@ export async function search(
     extraConditions,
     sort,
     snippetFor: (tsQuery) => buildSnippetHeadline(tsQuery),
-    ...(opts.ftsOnly !== undefined ? { ftsOnly: opts.ftsOnly } : {}),
   });
 }
 

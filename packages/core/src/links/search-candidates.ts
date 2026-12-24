@@ -6,6 +6,17 @@ export const CANDIDATE_PROBE_FLOOR = 512;
 // Share of the planner's `links` row estimate at which candidate membership stops beating a scan.
 const CANDIDATE_SCAN_FRACTION = 0.5;
 
+/**
+ * A tsquery matching any word of `text` as a prefix, for finding tags: the words of an AND query
+ * may live on different tags. Parsed lexemes are already stemmed, so they are cast directly.
+ */
+export function anyWordPrefix(text: string): SQL {
+  return sql`coalesce((
+    select string_agg(quote_literal(term) || ':*', ' | ')
+    from unnest(tsvector_to_array(to_tsvector('english', ${text}))) as term
+  ), '')::tsquery`;
+}
+
 /** Candidate membership is a superset; callers retain their exact match and rank expressions. */
 export async function librarySearchSource(
   query: string,
@@ -15,12 +26,7 @@ export async function librarySearchSource(
 ) {
   // Short substrings cannot narrow a trigram scan.
   if (substring && query.trim().length < 3) return links;
-  // Parsed lexemes are already stemmed; cast directly to avoid stemming them a second time.
-  // OR their prefixes because AND terms may live on different tags.
-  const tagQuery = sql`coalesce((
-    select string_agg(quote_literal(term) || ':*', ' | ')
-    from unnest(tsvector_to_array(to_tsvector('english', ${`${query} ${splitUrlTerms(query)}`}))) as term
-  ), '')::tsquery`;
+  const tagQuery = anyWordPrefix(`${query} ${splitUrlTerms(query)}`);
   const branches = [
     sql`select id as candidate_id from links
       where deleted_at is null and feed_id is null and search_vector @@ ${tsQuery}`,

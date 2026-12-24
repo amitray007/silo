@@ -264,21 +264,6 @@ export type UnionSearchOptions = {
    */
   snippetFor?: (ftsTsQuery: SqlFragment) => SqlTextOrNullFragment;
   /**
-   * When true, suppress the trigram substring side of the union entirely —
-   * match ONLY via the FTS/prefix + tag-vector side. Used by `findRelated`
-   * (agent-navigation U3), whose per-term topical-overlap search must NOT
-   * substring-match (`ILIKE '%term%'`) non-topical fragments: a short/common
-   * term like `the` would otherwise trigram-match `weather`/`together`/almost
-   * every row and flood the overlap aggregation with noise. FTS is stopword-
-   * aware (`to_tsquery('english','the')` is empty → matches nothing), so an
-   * FTS-only search yields topical matches only. Default false (both sides run,
-   * the pre-existing union behavior). When true AND the query has no usable FTS
-   * tokens (e.g. a pure-stopword or empty term), the search matches nothing and
-   * returns an empty page — correct for `findRelated` (a no-signal term
-   * contributes no candidates), never an error.
-   */
-  ftsOnly?: boolean;
-  /**
    * For a selective tag or chronological order, stop after the cheap probe. A common term can
    * then use the tag or date index directly.
    */
@@ -289,17 +274,10 @@ export type UnionSearchOptions = {
  * What a query matches, for search and counts alike: the prefix full-text side OR the substring
  * side. Undefined when the query is blank, which matches nothing.
  */
-export function buildQueryMatch(
-  query: string,
-  tagVector: SqlFragment,
-  options: { ftsOnly?: boolean } = {},
-) {
+export function buildQueryMatch(query: string, tagVector: SqlFragment) {
   const sanitized = sanitizeQuery(query);
   const ftsQueryText = buildPrefixTsQuery(sanitized);
-  // `ftsOnly` drops the substring side, so the union is a topical, stopword-aware match.
-  const substring: SubstringSide | undefined = options.ftsOnly
-    ? undefined
-    : buildSubstringMatch(sanitized);
+  const substring: SubstringSide | undefined = buildSubstringMatch(sanitized);
   const fts: FtsSide | undefined =
     ftsQueryText === undefined ? undefined : buildFtsSide(ftsQueryText, tagVector);
   const sides = [fts?.match, substring?.match].filter((side) => side !== undefined);
@@ -414,14 +392,6 @@ function buildFtsSide(ftsQueryText: string, tagVector: SqlFragment): FtsSide {
  *     regardless of whether `snippetFor` was even given. In a MIXED query
  *     (both sides present), the snippet is ALSO gated per row to `null` for
  *     any row that matched only via the trigram side (see `resolveSnippet`).
- *   - `ftsOnly` suppresses the trigram substring side entirely (as if
- *     `buildSubstringMatch` had returned `undefined`) — see
- *     `UnionSearchOptions.ftsOnly` for why (`findRelated`'s per-term
- *     topical-overlap search must not substring-match non-topical
- *     fragments). The union collapses to FTS/tag-vector-only: the trigram
- *     disjunct is dropped from the WHERE, its rank term degrades to `0` in
- *     the ORDER BY/`rank` column, and the empty-query early-return fires
- *     whenever the FTS side ALSO has no usable tokens.
  *
  * Callers that omit `options` entirely get byte-for-byte the pre-existing
  * behavior: no extra conditions, relevance-only ordering, `snippet: null`.
@@ -438,7 +408,7 @@ export async function runUnionSearch(
   const cursor = page.cursor !== undefined ? decodeSearchCursor(page.cursor) : undefined;
   const offset = cursor?.offset ?? 0;
 
-  const matcher = buildQueryMatch(query, tagVector, options);
+  const matcher = buildQueryMatch(query, tagVector);
   if (!matcher) return { results: [] };
   const { sanitized, fts, substring } = matcher;
 
@@ -446,16 +416,8 @@ export async function runUnionSearch(
   // exactly the frozen composite ORDER BY. Each term degrades to a constant
   // `0` when its side is absent, rather than being omitted from the ORDER
   // BY entirely, so the clause's arity never depends on which side matched.
-  // The constant is cast `0::float8` (NOT a bare `0`) because a bare integer
-  // literal in `ORDER BY` is parsed by Postgres as an ORDINAL COLUMN
-  // POSITION reference (SQL92 `ORDER BY <int>`), not a constant value —
-  // `ORDER BY ..., 0 DESC, ...` throws `ORDER BY position 0 is not in select
-  // list` (verified on real Postgres). This was previously unreachable: until
-  // `ftsOnly` (see `UnionSearchOptions.ftsOnly`), `substring` was undefined
-  // ONLY when the whole query was empty/whitespace, which already short-
-  // circuits to `{ results: [] }` before this line runs — so `combinedRankTerm`
-  // degrading to a bare `0` while `fts` exists never actually happened until
-  // an `ftsOnly` search made `substring` undefined on a NON-empty query.
+  // The constant is `0::float8` because Postgres reads a bare integer in `ORDER BY` as a
+  // column position.
   const ftsMatchedFlag = fts ? sql`(${fts.match})` : sql`false`;
   const combinedRankTerm = fts ? fts.combinedRank : sql`0::float8`;
   const similarityTerm = substring ? substring.similarityRank : sql`0::float8`;

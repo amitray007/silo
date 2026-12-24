@@ -49,11 +49,7 @@ describeIfPg('library query equivalence (Postgres)', () => {
     `);
   }
 
-  async function comparePages(
-    query: string,
-    sort: 'relevance' | 'newest' | 'oldest',
-    ftsOnly: boolean,
-  ) {
+  async function comparePages(query: string, sort: 'relevance' | 'newest' | 'oldest') {
     const core = harness.mod();
     let cursor: string | undefined;
     const orderedIds: string[] = [];
@@ -65,15 +61,15 @@ describeIfPg('library query equivalence (Postgres)', () => {
         query,
         undefined,
         page,
-        { sort, ftsOnly, snippetFor: core.buildSnippetHeadline },
+        { sort, snippetFor: core.buildSnippetHeadline },
       );
-      const newPage = await core.search(query, { sort }, page, { ftsOnly });
-      expect(newPage, `${query}/${sort}/${ftsOnly}/${cursor}`).toEqual(oldPage);
+      const newPage = await core.search(query, { sort }, page);
+      expect(newPage, `${query}/${sort}/${cursor}`).toEqual(oldPage);
       orderedIds.push(...newPage.results.map((row) => row.id));
       cursor = newPage.nextCursor;
     } while (cursor);
     expect(new Set(orderedIds).size).toBe(orderedIds.length);
-    if (query === 'nebula') expect(orderedIds).toHaveLength(ftsOnly ? 8 : 9);
+    if (query === 'nebula') expect(orderedIds).toHaveLength(9);
   }
 
   it('preserves full rows, ranks, ties, snippets and every paging cursor', async () => {
@@ -93,9 +89,7 @@ describeIfPg('library query equivalence (Postgres)', () => {
       'nebula\0',
     ]) {
       for (const sort of ['relevance', 'newest', 'oldest'] as const) {
-        for (const ftsOnly of [false, true]) {
-          await comparePages(query, sort, ftsOnly);
-        }
+        await comparePages(query, sort);
       }
     }
   });
