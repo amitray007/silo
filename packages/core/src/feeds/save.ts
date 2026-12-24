@@ -20,6 +20,7 @@ function copiedContent(post: Link) {
     title: post.title,
     titleSource: post.titleSource,
     description: post.description,
+    descriptionSource: post.descriptionSource,
     imageUrl: post.imageUrl,
     siteName: post.siteName,
     extractedText: post.extractedText,

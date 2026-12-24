@@ -45,8 +45,8 @@ export class InvalidImportError extends Error {
  * exported object is exactly what import must accept). `id`/`createdAt`/
  * `updatedAt` are present on an exported link but IGNORED here — `createLink`
  * owns id assignment and dedup (see the design spec's "id handling").
- * `createdAt`, `titleSource`, `captureStatus` and `source` restore onto new
- * rows; a bad value drops the field, never the link. `sourceData`'s
+ * `createdAt`, `titleSource`, `descriptionSource`, `captureStatus` and `source`
+ * restore onto new rows; a bad value drops the field, never the link. `sourceData`'s
  * INNER shape is deliberately not validated here (`z.record(z.unknown())`) —
  * `createLink` re-validates it against the strict `sourceDataSchema` union,
  * and a bad payload throws there, which the per-link try/catch below turns
@@ -67,6 +67,7 @@ const linkSchema = z.object({
   source: z.enum(CAPTURE_SOURCES).optional().catch(undefined),
   createdAt: z.iso.datetime({ offset: true }).optional().catch(undefined),
   titleSource: z.enum(['page', 'user', 'ai']).optional().catch(undefined),
+  descriptionSource: z.enum(['page', 'user']).optional().catch(undefined),
   captureStatus: z.literal('full').optional().catch(undefined),
   // Parsed apart from the link (see `readingPositionSchema`): a bad position
   // drops the position, never the link.
@@ -191,6 +192,8 @@ function toCreateLinkInput(link: ImportLink): CreateLinkInput {
 function restoreHistory(input: CreateLinkInput, link: ImportLink): void {
   if (link.source !== undefined) input.source = link.source;
   if (link.titleSource !== undefined) input.titleSource = link.titleSource;
+  // An export without the field cannot say who wrote the text, so enrichment may refresh it.
+  input.descriptionSource = link.descriptionSource ?? 'page';
   const createdAt = link.createdAt === undefined ? undefined : new Date(link.createdAt);
   if (createdAt && createdAt.getTime() <= Date.now()) input.createdAt = createdAt;
   // The floor keeps the first enrichment run from downgrading restored full text.

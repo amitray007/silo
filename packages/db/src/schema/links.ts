@@ -58,6 +58,9 @@ export const links = pgTable(
     // as 'user'. The write rules live in `recordEnrichment`'s single UPDATE.
     titleSource: titleSource('title_source').notNull().default('page'),
 
+    // Who wrote `description`: 'page' or 'user'. Shares the title's enum; 'ai' is unused here.
+    descriptionSource: titleSource('description_source').notNull().default('page'),
+
     // The status a link must not drop below while an owner-started enrichment
     // runs (set by `requestEnrich` from the status it replaces, kept by a second
     // click while `enriching`). `recordEnrichment` records `full` when this is

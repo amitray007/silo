@@ -43,6 +43,7 @@ type ExportedLink = {
   title: string | null;
   titleSource: Link['titleSource'];
   description: string | null;
+  descriptionSource: Link['descriptionSource'];
   imageUrl: string | null;
   siteName: string | null;
   sourceKind: string;
@@ -93,6 +94,7 @@ function toExportedLink(
     title: link.title,
     titleSource: link.titleSource,
     description: link.description,
+    descriptionSource: link.descriptionSource,
     imageUrl: link.imageUrl,
     siteName: link.siteName,
     sourceKind: link.sourceKind,

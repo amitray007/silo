@@ -56,6 +56,7 @@ describe('Save to Home on real Postgres', () => {
       'title',
       'title_source',
       'description',
+      'description_source',
       'image_url',
       'site_name',
       'extracted_text',
@@ -126,6 +127,23 @@ describe('Save to Home on real Postgres', () => {
     expect(await core.getById(row.id)).toMatchObject({ savedLinkId: id });
     expect(await core.getById(id)).toMatchObject({ captureStatus: 'full' });
   });
+  it('keeps an edited description when a feed post revives the Home link', async () => {
+    const core = h.mod();
+    const row = await post();
+    const pond = await core.createLink({ url: row.url, sourceKind: 'link' });
+    await core.editLink(pond.id, { description: 'My words' });
+    await core.softDelete(pond.id);
+    await h.rawDb().execute(sql`update links set description = 'Feed text' where id = ${row.id}`);
+    expect(await core.saveFeedPost(row.feedId ?? '', row.id)).toEqual({
+      id: pond.id,
+      outcome: 'revived',
+    });
+    expect(await core.getById(pond.id)).toMatchObject({
+      description: 'My words',
+      descriptionSource: 'user',
+    });
+  });
+
   it('keeps an owner-renamed title when a feed post revives the Home link', async () => {
     const core = h.mod();
     const row = await post();

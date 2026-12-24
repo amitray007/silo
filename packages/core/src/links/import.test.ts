@@ -136,6 +136,31 @@ describeIfPg('importLinks (integration)', () => {
       expect(exported.links.find((l) => l.url === link?.url)).toMatchObject({ source: 'raycast' });
     });
 
+    it('round-trips who wrote a description; an older export means the page', async () => {
+      const link = (slug: string, extra: object) => ({
+        url: `https://example.com/import-description-${slug}`,
+        sourceKind: 'link',
+        description: 'Text',
+        ...extra,
+      });
+      const { exportLinks } = await import('./export.js');
+      const result = await ops.importLinks(
+        envelope([
+          link('user', { descriptionSource: 'user' }),
+          link('old', {}),
+          link('bad', { descriptionSource: 7 }),
+        ]),
+      );
+      expect(result).toMatchObject({ created: 3, skipped: [] });
+      const exported = JSON.parse((await exportLinks()).body) as {
+        links: { url: string; descriptionSource: string }[];
+      };
+      const sources = Object.fromEntries(
+        exported.links.map((l) => [l.url.split('-').at(-1), l.descriptionSource]),
+      );
+      expect(sources).toMatchObject({ user: 'user', old: 'page', bad: 'page' });
+    });
+
     it('drops bad or future values without dropping the link', async () => {
       const before = Date.now() - 60_000;
       const result = await ops.importLinks(

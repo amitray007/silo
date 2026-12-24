@@ -131,6 +131,7 @@ export type CreateLinkInput = {
   /** Restored history (import). Applied to a new row only; a dedup merge keeps the row's own. */
   createdAt?: Date;
   titleSource?: Link['titleSource'];
+  descriptionSource?: Link['descriptionSource'];
   enrichFloorStatus?: Link['captureStatus'];
 };
 
@@ -194,6 +195,11 @@ function mergedOrigin(
  */
 function mergedTitleSource(existing: Link['titleSource'], title: string | undefined) {
   return title !== undefined ? 'user' : existing;
+}
+
+/** An explicit description is the owner's, unless the caller says the page wrote it. */
+function incomingDescriptionSource(input: CreateLinkInput): Link['descriptionSource'] {
+  return input.descriptionSource ?? (input.description !== undefined ? 'user' : 'page');
 }
 
 /** A stored url that no browser can open is replaced by the one being saved again. */
@@ -275,6 +281,7 @@ async function mergeIntoExisting(
       ...mergeCaptureFields(existing, {
         ...input,
         titleSource: mergedTitleSource(existing.titleSource, input.title),
+        descriptionSource: incomingDescriptionSource(input),
       }),
       addedBy: mergedOrigin(existing.addedBy, input.origin),
       // `source` is DELIBERATELY absent from this SET clause (first-write-
@@ -460,6 +467,7 @@ export async function createLink(request: CreateLinkInput): Promise<Link> {
           createdAt: input.createdAt,
           enrichFloorStatus: input.enrichFloorStatus,
           description: input.description,
+          descriptionSource: incomingDescriptionSource(input),
           imageUrl: input.imageUrl,
           siteName: input.siteName,
           extractedText: input.extractedText,
@@ -1403,14 +1411,20 @@ export type EditLinkInput = {
  */
 export async function editLink(id: string, input: EditLinkInput): Promise<Link | null> {
   await assertLibraryWrite(id);
-  const patch: Partial<Pick<Link, 'title' | 'titleSource' | 'description' | 'notes'>> = {};
+  const patch: Partial<
+    Pick<Link, 'title' | 'titleSource' | 'description' | 'descriptionSource' | 'notes'>
+  > = {};
   if (input.title !== undefined) {
     const title = input.title.trim() ? input.title : null;
     patch.title = title;
     // An edited title is the owner's, so enrichment never replaces it. A blank one is no title.
     patch.titleSource = title === null ? 'page' : 'user';
   }
-  if (input.description !== undefined) patch.description = input.description;
+  if (input.description !== undefined) {
+    const description = input.description.trim() ? input.description : null;
+    patch.description = description;
+    patch.descriptionSource = description === null ? 'page' : 'user';
+  }
   if (input.notes !== undefined) patch.notes = input.notes;
   if (Object.keys(patch).length === 0) {
     return getRawById(id);
@@ -1655,6 +1669,7 @@ export async function createFeedPost(
         canonicalUrl: canonical,
         title: input.title,
         titleSource: 'page',
+        descriptionSource: 'page',
         publishedAt: input.publishedAt,
         sourceKind: input.media ? 'feed_media' : detectSource(input.url).kind,
         sourceData: input.media ? parseFeedMediaSourceData(input.media) : { kind: 'link' },

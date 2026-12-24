@@ -20,7 +20,7 @@ export const ENRICH_FIELD_DESCRIPTIONS = {
   title:
     'Writes title and title_source. X uses AI with stored post text (source API if missing), with no page fetch or Reader; AI off writes nothing. Other links fetch page metadata.',
   metadata:
-    'Writes title, description, image and site name. Fetches page metadata; for X, the source API supplies description, image and site name (no title); skips Reader.',
+    'Writes title, description, image and site name; a title or description you edited stays. Fetches page metadata; for X, the source API supplies description, image and site name (no title); skips Reader.',
   source: 'Writes source_data. Calls only the source API; skips page fetch, Reader and AI title.',
   reader:
     'Writes full text and Reader view. Fetches and extracts the page and may render it in Chrome; skips source API and AI title.',
@@ -251,7 +251,9 @@ export async function recordEnrichment(
       titleSource: sql`case
         when ${links.titleSource} <> 'user' and ${incomingTitle}::text is not null and ${incomingTitleSource}::title_source = 'ai'
         then 'ai'::title_source else ${links.titleSource} end`,
-      description: sql`coalesce(${parsed.description ?? null}, ${links.description})`,
+      // Read from the live row, like the title, so an edit made during the run wins.
+      description: sql`case when ${links.descriptionSource} = 'user' then ${links.description}
+        else coalesce(${parsed.description ?? null}, ${links.description}) end`,
       imageUrl: sql`coalesce(${parsed.imageUrl ?? null}, ${links.imageUrl})`,
       siteName: sql`coalesce(${parsed.siteName ?? null}, ${links.siteName})`,
       // recordReader writes matching text atomically. A later transient capture

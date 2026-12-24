@@ -1187,6 +1187,59 @@ describeIfPg('enrichment operations (integration)', () => {
     });
   });
 
+  describe('description ownership (description_source)', () => {
+    const newLink = (slug: string) =>
+      linksOps.createLink({ url: `https://ex.com/${slug}`, sourceKind: 'link' });
+    const fromPage = { description: 'From the page', status: 'full' } as const;
+
+    it('keeps an edited description through a full enrichment', async () => {
+      const link = await newLink('ds-edit');
+      await enrichmentOps.recordEnrichment(link.id, fromPage);
+      await linksOps.editLink(link.id, { description: 'Mine' });
+      const result = await enrichmentOps.recordEnrichment(link.id, fromPage);
+      expect(result?.description).toBe('Mine');
+    });
+
+    it('keeps an edit that commits while a run is writing', async () => {
+      const link = await newLink('ds-race');
+      let run: Promise<unknown> | undefined;
+      const { db, links } = await import('@silo/db');
+      await db.transaction(async (tx) => {
+        await tx
+          .update(links)
+          .set({ description: 'Mine', descriptionSource: 'user' })
+          .where(sql`${links.id} = ${link.id}`);
+        run = enrichmentOps.recordEnrichment(link.id, fromPage);
+        // The run's UPDATE now waits on this row lock.
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      });
+      await run;
+      expect((await linksOps.getById(link.id))?.description).toBe('Mine');
+    });
+
+    it('lets enrichment fill a cleared description again', async () => {
+      const link = await newLink('ds-clear');
+      await linksOps.editLink(link.id, { description: 'Mine' });
+      const cleared = await linksOps.editLink(link.id, { description: '  ' });
+      expect(cleared).toMatchObject({ description: null, descriptionSource: 'page' });
+      const result = await enrichmentOps.recordEnrichment(link.id, fromPage);
+      expect(result?.description).toBe('From the page');
+    });
+
+    it('keeps an edited description on re-save, even against page text', async () => {
+      const link = await newLink('ds-resave');
+      await linksOps.editLink(link.id, { description: 'Mine' });
+      await newLink('ds-resave');
+      const resaved = await linksOps.createLink({
+        url: link.url,
+        sourceKind: 'link',
+        description: 'From the page',
+        descriptionSource: 'page',
+      });
+      expect(resaved).toMatchObject({ description: 'Mine', descriptionSource: 'user' });
+    });
+  });
+
   describe('recordEnrichment — concurrent-edit safety (COALESCE, no lost update)', () => {
     it('does not clobber a field edited after enrichment started (coalesce reads live value)', async () => {
       const link = await linksOps.createLink({
