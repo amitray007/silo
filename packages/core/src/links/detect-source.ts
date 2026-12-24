@@ -118,24 +118,27 @@ function detectGitHub(url: URL, host: string): DetectedSource | undefined {
   return { kind: 'github', owner, repo };
 }
 
-function detectYouTube(url: URL, host: string): DetectedSource | undefined {
-  if (host === 'youtu.be') {
-    const segments = url.pathname.split('/').filter(Boolean);
-    const videoId = segments[0];
-    if (videoId && YOUTUBE_ID_RE.test(videoId)) {
-      return { kind: 'youtube', videoId };
-    }
+/** `/embed/` also takes these 11-character player names, which are not video ids. */
+const YOUTUBE_EMBED_PLAYERS: ReadonlySet<string> = new Set(['videoseries', 'live_stream']);
+
+function youtubePathId(url: URL, host: string): string | undefined {
+  const segments = url.pathname.split('/').filter(Boolean);
+  if (host === 'youtu.be') return segments[0];
+  if (host !== 'youtube.com' && host !== 'm.youtube.com' && host !== 'music.youtube.com') {
     return undefined;
   }
-  if (host === 'youtube.com' || host === 'm.youtube.com') {
-    if (url.pathname !== '/watch') return undefined;
-    const videoId = url.searchParams.get('v');
-    if (videoId && YOUTUBE_ID_RE.test(videoId)) {
-      return { kind: 'youtube', videoId };
-    }
-    return undefined;
-  }
+  if (url.pathname === '/watch') return url.searchParams.get('v') ?? undefined;
+  const [prefix, id, ...rest] = segments;
+  if (host === 'music.youtube.com' || rest.length > 0) return undefined;
+  if (prefix === 'shorts' || prefix === 'live') return id;
+  if (prefix === 'embed' && id && !YOUTUBE_EMBED_PLAYERS.has(id)) return id;
   return undefined;
+}
+
+function detectYouTube(url: URL, host: string): DetectedSource | undefined {
+  const videoId = youtubePathId(url, host);
+  if (!videoId || !YOUTUBE_ID_RE.test(videoId)) return undefined;
+  return { kind: 'youtube', videoId };
 }
 
 /**
