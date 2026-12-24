@@ -51,16 +51,12 @@ describeIfPg('bulk write + batch-read ops (integration, U3)', () => {
       }
     });
 
-    it('mixed good+bad ids: applies the good ones, reports ok:false for a nonexistent id (addTag throws on the FK)', async () => {
+    it('mixed good+bad ids: applies the good ones, reports ok:false for a nonexistent id ', async () => {
       const [goodId] = await seedLinks('https://example.com/bulk-tag-mixed', 1);
       if (!goodId) throw new Error('seed failed');
 
       const results = await ops.addTagMany([goodId, NONEXISTENT_ID], 'mixed-tag');
 
-      // addTag succeeds for the real id but THROWS for a genuinely
-      // nonexistent linkId (link_tags' FK to links) — the batch still
-      // applies the good one, and the bad one is reported ok:false rather
-      // than aborting the rest.
       expect(results[0]).toEqual({ id: goodId, ok: true });
       expect(results[1]?.id).toBe(NONEXISTENT_ID);
       expect(results[1]?.ok).toBe(false);
@@ -68,19 +64,23 @@ describeIfPg('bulk write + batch-read ops (integration, U3)', () => {
       expect(link?.tags).toContain('mixed-tag');
     });
 
-    it('mixed good+bad ids for removeTagMany: an unknown linkId is a harmless no-op (ok:true), unlike addTagMany', async () => {
-      const [goodId] = await seedLinks('https://example.com/bulk-untag-mixed', 1);
-      if (!goodId) throw new Error('seed failed');
-      await ops.addTag(goodId, 'mixed-untag');
+    it('tags only live library links in a batch and reports a fixed reason', async () => {
+      const core = harness.mod();
+      const live = await core.createLink({ url: 'https://example.com/live', sourceKind: 'link' });
+      const trashed = await core.createLink({
+        url: 'https://example.com/gone',
+        sourceKind: 'link',
+      });
+      await core.softDelete(trashed.id);
+      const bad = [trashed.id, '00000000-0000-4000-8000-000000000000', 'not-an-id'];
+      const refused = bad.map((id) => ({ id, ok: false, reason: 'not found or trashed' }));
 
-      const results = await ops.removeTagMany([goodId, NONEXISTENT_ID], 'mixed-untag');
-
-      expect(results).toEqual([
-        { id: goodId, ok: true },
-        { id: NONEXISTENT_ID, ok: true },
-      ]);
-      const link = await ops.getById(goodId);
-      expect(link?.tags).not.toContain('mixed-untag');
+      for (const batch of [core.addTagMany, core.removeTagMany]) {
+        expect(await batch([live.id, ...bad], 'kept')).toEqual([
+          { id: live.id, ok: true },
+          ...refused,
+        ]);
+      }
     });
 
     it('empty array returns empty result, no error', async () => {

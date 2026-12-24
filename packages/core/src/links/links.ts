@@ -522,7 +522,7 @@ export async function findByCanonicalUrl(url: string): Promise<Link | null> {
 }
 
 /** Fetch a live library link or feed post without tags; missing or trashed rows return null. */
-async function getRawById(id: string): Promise<Link | null> {
+export async function getRawById(id: string): Promise<Link | null> {
   const [row] = await db
     .select()
     .from(links)
