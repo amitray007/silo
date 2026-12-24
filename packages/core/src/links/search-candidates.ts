@@ -21,14 +21,8 @@ export async function librarySearchSource(
     select string_agg(quote_literal(term) || ':*', ' | ')
     from unnest(tsvector_to_array(to_tsvector('english', ${`${query} ${splitUrlTerms(query)}`}))) as term
   ), '')::tsquery`;
-  // A negative websearch query can match an empty vector, including links without any tags.
-  const matchesEmpty = sql`''::tsvector @@ ${tsQuery}`;
-  // First: when true it reaches the probe limit through a cheap index scan; when false it is a
-  // one-time filter. A negated query cannot use the GIN branch, which would walk the table.
   const branches = [
     sql`select id as candidate_id from links
-      where deleted_at is null and feed_id is null and ${matchesEmpty}`,
-    sql`select id from links
       where deleted_at is null and feed_id is null and search_vector @@ ${tsQuery}`,
     sql`select lt.link_id from link_tags lt
       join matching_tags mt on mt.id = lt.tag_id`,

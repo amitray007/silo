@@ -3,6 +3,12 @@ import { sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { setupPgHarness } from '../test-support/pg-harness.js';
 
+function tally(values: string[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const value of values) counts[value] = (counts[value] ?? 0) + 1;
+  return counts;
+}
+
 const describeIfPg = postgresReachable() ? describe : describe.skip;
 
 describeIfPg('library query equivalence (Postgres)', () => {
@@ -94,47 +100,30 @@ describeIfPg('library query equivalence (Postgres)', () => {
     }
   });
 
-  it('preserves exact websearch counts and facets including NOT, OR, phrases and filters', async () => {
+  it('counts and facets exactly the rows search returns', async () => {
     await seed();
     const core = harness.mod();
-    const { db, links, tags, linkTags } = await import('@silo/db');
-    const { eq, asc, desc } = await import('drizzle-orm');
     for (const query of [
       'nebula',
       'space flight',
       '"space flight"',
-      'space OR nebula',
       '-nebula',
-      'space -flight',
-      'space OR -nebula',
       'the',
       'noresultzzq',
-      '',
     ]) {
-      const match = query
-        ? sql`(${links.searchVector} @@ websearch_to_tsquery('english', ${query}) or ${core.tagSearchVector} @@ websearch_to_tsquery('english', ${query}))`
-        : undefined;
-      const where = core.whereLibrary(match);
-      const total = await db.select({ count: sql<string>`count(*)` }).from(links).where(where);
-      const sources = await db
-        .select({ source: links.sourceKind, count: sql<string>`count(*)` })
-        .from(links)
-        .where(where)
-        .groupBy(links.sourceKind);
-      const tagRows = await db
-        .select({ tag: tags.name, count: sql<string>`count(distinct ${links.id})` })
-        .from(links)
-        .innerJoin(linkTags, eq(linkTags.linkId, links.id))
-        .innerJoin(tags, eq(tags.id, linkTags.tagId))
-        .where(where)
-        .groupBy(tags.id, tags.name)
-        .orderBy(desc(sql`count(distinct ${links.id})`), asc(tags.name))
-        .limit(20);
-      expect(await core.countLinks({ query }), query).toEqual({
-        total: Number(total[0]?.count ?? 0),
-        bySource: Object.fromEntries(sources.map((row) => [row.source, Number(row.count)])),
-        topTags: tagRows.map((row) => ({ tag: row.tag, count: Number(row.count) })),
-      });
+      const rows: Awaited<ReturnType<typeof core.search>>['results'] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await core.search(query, {}, { limit: 100, ...(cursor ? { cursor } : {}) });
+        rows.push(...page.results);
+        cursor = page.nextCursor;
+      } while (cursor);
+      const counts = await core.countLinks({ query });
+      expect(counts.total, query).toBe(rows.length);
+      expect(counts.bySource, query).toEqual(tally(rows.map((row) => row.sourceKind)));
+      expect(Object.fromEntries(counts.topTags.map((t) => [t.tag, t.count])), query).toEqual(
+        tally(rows.flatMap((row) => row.tags)),
+      );
     }
   });
 
@@ -178,7 +167,7 @@ describeIfPg('library query equivalence (Postgres)', () => {
   it('keeps filtered pages and counts identical', async () => {
     await seed();
     const core = harness.mod();
-    const { links, linkTags, tags, db } = await import('@silo/db');
+    const { links, linkTags, tags } = await import('@silo/db');
     for (const tag of ['space', 'missing']) {
       const scope = sql`exists (select 1 from ${linkTags} join ${tags} on ${tags.id} = ${linkTags.tagId}
         where ${linkTags.linkId} = ${links.id} and ${tags.normalizedKey} = ${tag})`;
@@ -202,11 +191,11 @@ describeIfPg('library query equivalence (Postgres)', () => {
           { limit: 1 },
         ),
       ).toEqual(oldPage);
-      const textMatch = sql`(${links.searchVector} @@ websearch_to_tsquery('english', 'nebula') or ${core.tagSearchVector} @@ websearch_to_tsquery('english', 'nebula'))`;
-      const oldTotal = await db
-        .select({ count: sql<string>`count(*)` })
-        .from(links)
-        .where(core.whereLibrary(textMatch, scope, ...extraConditions));
+      const matched = await core.search(
+        'nebula',
+        { tag, source: 'link', since: '2026-01-01', until: '2026-01-02' },
+        { limit: 100 },
+      );
       const counted = await core.countLinks({
         query: 'nebula',
         tags: [tag, tag.toUpperCase()],
@@ -214,7 +203,7 @@ describeIfPg('library query equivalence (Postgres)', () => {
         since: '2026-01-01',
         until: '2026-01-02',
       });
-      expect(counted.total).toBe(Number(oldTotal[0]?.count));
+      expect(counted.total).toBe(matched.results.length);
     }
   });
 

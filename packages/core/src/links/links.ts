@@ -48,7 +48,7 @@ import {
 import { moveReaderPrefs } from './reader-prefs.js';
 import { mergeReadingPosition, type ReadingPosition } from './reading-position.js';
 import { CANDIDATE_PROBE_FLOOR, librarySearchSource } from './search-candidates.js';
-import { runUnionSearch } from './search-query.js';
+import { buildQueryMatch, runUnionSearch } from './search-query.js';
 import type { CaptureSource } from './source.js';
 import type { SourceData } from './source-data.js';
 import { parseFeedMediaSourceData, sourceDataSchema } from './source-data.js';
@@ -1313,24 +1313,8 @@ export async function search(
   });
 }
 
-/**
- * `countLinks` input: the SAME mechanical filters `list`/`search` accept
- * (`source`/`tags`/`tag`/`since`/`until`), plus an OPTIONAL `query` — when
- * given, counts are scoped to links matching that full-text query (the exact
- * same `search_vector`/`tagSearchVector` OR-match `search()` uses), turning
- * this into the "facets for a search" mode; omitted, it counts across ALL
- * live links matching the mechanical filters alone (facets for `list`). No
- * `status` filter: counts are always over LIVE links, matching `list`'s
- * default live scope.
- */
-export type CountFilter = {
-  query?: string;
-  tag?: string;
-  tags?: string[];
-  source?: string;
-  since?: string;
-  until?: string;
-};
+/** `list`'s filters, plus an optional `query` that scopes counts to what `search` matches. */
+export type CountFilter = ListFilter & { query?: string };
 
 export type LinkCounts = {
   total: number;
@@ -1341,7 +1325,11 @@ export type LinkCounts = {
 /** Cap on `topTags` rows returned by `countLinks` — a facet list, not a full tag browse. */
 const TOP_TAGS_LIMIT = 20;
 
-async function countSource(query: string, tsQuery: SQL, tagKeys: string[], dates: SQL[]) {
+async function countSource(
+  matcher: NonNullable<ReturnType<typeof buildQueryMatch>>,
+  tagKeys: string[],
+  dates: SQL[],
+) {
   // When the date index already narrows the library to a few rows, testing their text is
   // cheaper than probing text candidates across the whole library.
   if (dates.length) {
@@ -1353,16 +1341,17 @@ async function countSource(query: string, tsQuery: SQL, tagKeys: string[], dates
       .offset(CANDIDATE_PROBE_FLOOR);
     if (!more.length) return links;
   }
-  return librarySearchSource(query, tsQuery, undefined, {
+  const { sanitized, fts, substring } = matcher;
+  if (!fts) return links;
+  return librarySearchSource(sanitized, fts.tsQuery, substring?.match, {
     broadProbe: !(await hasSelectiveTagScope(tagKeys)),
   });
 }
 
 /**
  * Mechanical count/facets over live links (agent-navigation slice U1): a
- * total, a per-`source_kind` breakdown, and the top `topTags` tags — the
- * SAME filters `list`/`search` apply (source/tags/since/until, plus an
- * optional full-text `query`), returning aggregate counts instead of rows.
+ * total, a per-`source_kind` breakdown, and the top `topTags` tags — over the
+ * rows `list`'s filters and `search`'s query match.
  * No AI, no ranking decisions.
  *
  * One statement gives both aggregates the same snapshot. With filters, both read the same
@@ -1370,19 +1359,16 @@ async function countSource(query: string, tsQuery: SQL, tagKeys: string[], dates
  * for each aggregate. The bySource counts sum to the total.
  */
 export async function countLinks(filter: CountFilter = {}): Promise<LinkCounts> {
-  const tsQuery = filter.query ? sql`websearch_to_tsquery('english', ${filter.query})` : undefined;
-  const textMatchCondition = tsQuery
-    ? sql`(${links.searchVector} @@ ${tsQuery} OR ${tagSearchVector} @@ ${tsQuery})`
-    : undefined;
+  const matcher = filter.query ? buildQueryMatch(filter.query, tagSearchVector) : undefined;
 
   const tagKeys = requiredTagKeys(filter);
   const dates: SQL[] = [];
   if (filter.since) dates.push(sinceCondition(filter.since));
   if (filter.until) dates.push(untilCondition(filter.until));
-  const source =
-    tsQuery && filter.query ? await countSource(filter.query, tsQuery, tagKeys, dates) : links;
+  const source = matcher ? await countSource(matcher, tagKeys, dates) : links;
   const conditions = [...dates];
-  if (textMatchCondition) conditions.push(textMatchCondition);
+  if (filter.query) conditions.push(matcher?.match ?? sql`false`);
+  if (filter.status) conditions.push(eq(links.captureStatus, filter.status));
   if (filter.source) conditions.push(eq(links.sourceKind, filter.source));
   // A tag can be renamed or reassigned after the plan probe. Read the actual memberships and
   // names in the same statement as the counts.

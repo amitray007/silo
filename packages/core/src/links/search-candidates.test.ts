@@ -11,6 +11,7 @@ describeIfPg('bounded library search candidates (Postgres)', () => {
     ...(await import('./links.js')),
     ...(await import('../test-support/legacy-library-search.js')),
     ...(await import('./live.js')),
+    ...(await import('./search-query.js')),
   }));
 
   /** Inserts `count` links titled `title`; the first also carries `extra`. */
@@ -52,8 +53,7 @@ describeIfPg('bounded library search candidates (Postgres)', () => {
   /** Full-scan oracle for countLinks: the same match predicate with no candidate narrowing. */
   async function expectedCounts(term: string, tag?: string) {
     const core = h.mod();
-    const match = sql`(search_vector @@ websearch_to_tsquery('english', ${term})
-      or ${core.tagSearchVector} @@ websearch_to_tsquery('english', ${term}))`;
+    const match = core.buildQueryMatch(term, core.tagSearchVector)?.match ?? sql`false`;
     const live = sql`deleted_at is null and feed_id is null and ${match} and ${tagScope(tag)}`;
     const db = h.rawDb();
     const total = await db.execute(sql`select count(*)::int as n from links where ${live}`);
@@ -159,8 +159,8 @@ describeIfPg('bounded library search candidates (Postgres)', () => {
       ['garden', 400, true, 2],
       ['orchard', 1300, false, 2],
       ['zzqxvw', 0, true, 1],
-      ['a', 0, false, 0],
-      ['ar', 0, false, 0],
+      ['a', 2400, false, 0],
+      ['ar', 1700, false, 0],
     ];
     for (const [term, total, candidatePath, stage] of cases) {
       const seen = await probeTerm(term, total);
@@ -178,7 +178,7 @@ describeIfPg('bounded library search candidates (Postgres)', () => {
         transaction: false,
       });
     }
-    // Negated and tag-only queries must agree with the full-scan oracle too.
+    // Operator-like and tag-only queries must agree with the full-scan oracle too.
     const core = h.mod();
     for (const term of ['-orchard', 'garden or -filler', 'harvest']) {
       expect(await core.countLinks({ query: term }), term).toEqual(await expectedCounts(term));

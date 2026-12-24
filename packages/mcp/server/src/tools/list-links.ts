@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import type { CountFilter, ListFilter, PageParams } from '@silo/core';
+import type { ListFilter, PageParams } from '@silo/core';
 import { countLinks, InvalidCursorError, list } from '@silo/core';
 import { z } from 'zod';
 import {
@@ -99,21 +99,9 @@ function buildListFilter(input: ListLinksFilterInput): ListFilter {
   return filter;
 }
 
-/**
- * Builds `CountFilter` by delegating to `buildListFilter` (same field-by-
- * field conditional assignment, so the two can never drift) and dropping
- * `status` — `countLinks` has no `status` filter (counts are always over
- * live links, matching `list`'s default live scope — see its doc comment).
- */
-function buildCountFilter(input: ListLinksFilterInput): CountFilter {
-  const { status: _status, ...filter } = buildListFilter(input);
-  void _status;
-  return filter;
-}
-
 /** Runs the `count_only: true` branch: one `countLinks` call, shaped into `structuredContent`. */
 async function runCountOnly(input: ListLinksFilterInput): Promise<CallToolResult> {
-  const counts = await countLinks(buildCountFilter(input));
+  const counts = await countLinks(buildListFilter(input));
   const structuredContent: ListLinksStructuredContent = {
     total: counts.total,
     bySource: counts.bySource,
