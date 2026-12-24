@@ -54,7 +54,7 @@ export function useFeedPosts(id: string, enabled = true, tab: FeedTab = 'inbox')
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page: FeedPostsResponse) => page.nextCursor,
     enabled: active,
-    refetchInterval: (query) => listPollInterval(query.state.data) || 60000,
+    refetchInterval: (query) => listPollInterval(query.state) || 60000,
   });
   useEnrichingRowPoll(posts.data, queryKey, active);
   return posts;

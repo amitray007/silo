@@ -31,7 +31,12 @@ import {
 } from '../lib/titleReveals';
 import { deriveDomain, deriveTitleFromUrl } from '../lib/url';
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from './client';
-import { listPollInterval, markPlaceholder, useEnrichingRowPoll } from './enrichingPoll';
+import {
+  listPollInterval,
+  markPlaceholder,
+  needsLogin,
+  useEnrichingRowPoll,
+} from './enrichingPoll';
 import { type SettingsUpdate, settingsQueryKey, settingsWriteQueue } from './settingsWrites';
 import type {
   AccessTokensResponse,
@@ -268,7 +273,9 @@ export function useLink(id: string | undefined, options: { enabled?: boolean } =
     enabled: Boolean(id) && (options.enabled ?? true),
     retry: false,
     refetchInterval: (query) =>
-      query.state.data?.link.captureStatus === 'enriching' ? 1500 : false,
+      query.state.data?.link.captureStatus === 'enriching' && !needsLogin(query.state.error)
+        ? 1500
+        : false,
   });
 }
 
@@ -862,7 +869,7 @@ export function useInfiniteLinks(
     },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage: LinksResponse) => lastPage.nextCursor,
-    refetchInterval: (query) => listPollInterval(query.state.data),
+    refetchInterval: (query) => listPollInterval(query.state),
     // Defaults to enabled (Library/Tag pages always want the feed). The command
     // palette passes `enabled: !isTrashScope` so opening it in TRASH scope
     // doesn't eagerly fetch `/api/links` for a library-recents list it isn't

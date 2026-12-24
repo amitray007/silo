@@ -1,4 +1,9 @@
-import { type InfiniteData, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  type InfiniteData,
+  QueryClient,
+  QueryClientProvider,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { act } from 'react';
@@ -299,6 +304,28 @@ describe('useInfiniteLinks', () => {
       await wait(1800);
       expect(rowCalls()).toBe(1);
       expect(listCalls()).toBe(2);
+    });
+
+    it('stops polling when the session ends and starts again after a refetch', async () => {
+      let signedIn = false;
+      vi.mocked(fetch).mockImplementation(async (input) => {
+        if (String(input) === '/api/links') return jsonResponse({ links: [enriching('1')] });
+        return signedIn
+          ? jsonResponse({ link: makeLink({ captureStatus: 'enriching' }) })
+          : jsonResponse({ error: 'unauthorized', message: 'Log in' }, 401);
+      });
+      const { result } = renderHook(
+        () => ({ list: useInfiniteLinks(), client: useQueryClient() }),
+        { wrapper },
+      );
+
+      await waitFor(() => expect(rowCalls()).toBe(1));
+      await wait(1800);
+      expect(rowCalls()).toBe(1);
+
+      signedIn = true;
+      await act(() => result.current.client.invalidateQueries());
+      await waitFor(() => expect(rowCalls()).toBeGreaterThan(2), { timeout: 3000 });
     });
 
     it('does not poll each row when more than five are enriching', async () => {

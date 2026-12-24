@@ -23,9 +23,13 @@ function enrichingIds(data: Pages): string[] {
 }
 
 /** The list's own refetch interval: only when too many rows enrich to poll one by one. */
-export function listPollInterval(data: Pages): number | false {
-  return enrichingIds(data).length > MAX_POLLED_ROWS ? LIST_POLL_MS : false;
+export function listPollInterval(state: { data: Pages; error: unknown }): number | false {
+  if (needsLogin(state.error)) return false;
+  return enrichingIds(state.data).length > MAX_POLLED_ROWS ? LIST_POLL_MS : false;
 }
+
+/** The server asks for a login: polling waits, and the refetch after the login starts it again. */
+export const needsLogin = (error: unknown) => error instanceof ApiError && error.status === 401;
 
 const isSettled = (status: string | undefined) => status !== undefined && status !== 'enriching';
 
@@ -53,8 +57,10 @@ export function useEnrichingRowPoll(data: Pages, listKey: QueryKey, enabled: boo
       queryFn: ({ signal }: { signal: AbortSignal }) => fetchStatus(id, signal),
       gcTime: 0,
       retry: false,
-      refetchInterval: (query: { state: { data: string | undefined } }) =>
-        isSettled(query.state.data) ? (false as const) : ROW_POLL_MS,
+      refetchInterval: (query: { state: { data: string | undefined; error: unknown } }) =>
+        isSettled(query.state.data) || needsLogin(query.state.error)
+          ? (false as const)
+          : ROW_POLL_MS,
     })),
     combine: (results) =>
       results.flatMap((result, index) => (isSettled(result.data) ? [ids[index]] : [])).join(),
