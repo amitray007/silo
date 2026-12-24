@@ -132,6 +132,45 @@ describeIfPg('POST /api/import (integration)', () => {
     });
   });
 
+  describe('web app callers', () => {
+    const PASSWORD = 'import-cookie-test-password';
+    const EMPTY = JSON.stringify({ version: 1, links: [] });
+    const JSON_TYPE = { 'content-type': 'application/json' };
+    const CSRF = { 'x-silo-csrf': '1' };
+
+    afterEach(() => {
+      delete process.env.SILO_APP_PASSWORD;
+    });
+
+    function post(app: Hono, headers: Record<string, string>) {
+      return app.request('/api/import', {
+        method: 'POST',
+        headers: { ...JSON_TYPE, ...headers },
+        body: EMPTY,
+      });
+    }
+
+    it('a session cookie with the CSRF header imports; without it -> 403', async () => {
+      process.env.SILO_APP_PASSWORD = PASSWORD;
+      const { app } = harness.mod();
+      const login = await app.request('/api/login', {
+        method: 'POST',
+        headers: { ...JSON_TYPE, ...CSRF },
+        body: JSON.stringify({ password: PASSWORD }),
+      });
+      const cookie = login.headers.get('set-cookie')?.split(';')[0] ?? '';
+      expect((await post(app, { cookie, ...CSRF })).status).toBe(200);
+      expect((await post(app, { cookie })).status).toBe(403);
+    });
+
+    it('an open instance imports with the CSRF header; without it -> 401', async () => {
+      delete process.env.SILO_API_TOKEN;
+      const { app } = harness.mod();
+      expect((await post(app, CSRF)).status).toBe(200);
+      expect((await post(app, {})).status).toBe(401);
+    });
+  });
+
   describe('trusted caller — validation', () => {
     it('correct token, bad JSON body -> 400 validation_error, nothing imported', async () => {
       const { app, pool } = harness.mod();

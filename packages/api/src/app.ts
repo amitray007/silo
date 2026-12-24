@@ -15,7 +15,7 @@ import { compression } from './compression.js';
 import { withETag } from './conditional-response.js';
 import { corsMiddleware } from './cors.js';
 import { generalTokenAuth } from './general-auth.js';
-import { ingestTokenAuth } from './ingest-auth.js';
+import { importAuth, ingestTokenAuth } from './ingest-auth.js';
 import { registerAccessTokenRoutes } from './routes/access-tokens.js';
 import { registerAiRoutes } from './routes/ai.js';
 import { registerAuthRoutes } from './routes/auth.js';
@@ -250,12 +250,12 @@ export function createApp(): Hono {
   // any route or the token gate ever runs), THEN the optional bearer-token
   // gate (the caller-identity gate — see `general-auth.ts`'s doc comment for
   // why this ordering matters and what each layer stops). `/api/ingest`'s
-  // always-closed gate (`ingest-auth.ts`) runs next, before buffering bodies.
+  // import and ingest gates (`ingest-auth.ts`) run next, before buffering bodies.
   api.use('*', corsMiddleware());
   registerPageViewHeaders(api);
   api.use('*', generalTokenAuth);
-  // Import and ingest require a bearer even when general auth is disabled or a session passed.
-  api.post('/import', ingestTokenAuth);
+  api.post('/import', importAuth);
+  // Ingest requires a bearer even when general auth is disabled or a session passed.
   api.post('/ingest', ingestTokenAuth);
   api.use('*', (c, next) => {
     if (c.req.method === 'GET' || c.req.method === 'HEAD' || !c.req.raw.body) return next();
