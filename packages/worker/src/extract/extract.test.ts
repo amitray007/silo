@@ -612,3 +612,15 @@ it('drops challenge metadata when Reader is disabled', async () => {
     }),
   ).toEqual({ status: 'bare', access: 'blocked' });
 });
+
+describe('extract — address the metadata library rejects', () => {
+  it('keeps the page text and names the site by hostname', async () => {
+    const result = await extract({
+      url: 'http://intranet/post',
+      html: fixture('article.html'),
+      contentType: 'text/html',
+    });
+    expect(result.status).toBe('full');
+    expect(result.siteName).toBe('intranet');
+  });
+});

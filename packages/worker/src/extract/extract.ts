@@ -65,6 +65,19 @@ export function isHtmlContentType(contentType: string | undefined): boolean {
 
 type MetascraperFields = Omit<ExtractResult, 'status' | 'text' | 'reader'>;
 
+/** The library rejects some fetchable addresses (a dotless host), so its failure is not fatal. */
+async function scrapeMetadata(url: string, html: string) {
+  try {
+    return await scraper({ url, html });
+  } catch (error) {
+    console.warn(
+      '[extract] metadata unavailable',
+      error instanceof Error ? error.message : 'metadata-failed',
+    );
+    return {};
+  }
+}
+
 /**
  * Run metascraper and map its fields onto ExtractResult's naming
  * (image -> imageUrl). siteName fallback: prefer `publisher`; when absent,
@@ -75,7 +88,7 @@ type MetascraperFields = Omit<ExtractResult, 'status' | 'text' | 'reader'>;
  * site_name meta at all.
  */
 async function runMetascraper(url: string, html: string): Promise<MetascraperFields> {
-  const metadata = await scraper({ url, html });
+  const metadata = await scrapeMetadata(url, html);
   const fields: MetascraperFields = {};
   if (metadata.title) fields.title = metadata.title;
   if (metadata.description) fields.description = metadata.description;
@@ -154,8 +167,8 @@ export async function extract(input: ExtractInput): Promise<ExtractResult> {
   const { url, html, contentType } = input;
 
   // Invalid input degrades to bare; infrastructure/parser timeouts remain retryable.
-  // `new JSDOM(html, { url })` and
-  // metascraper both throw on an unparseable `url`. The real caller (U5) feeds
+  // `new JSDOM(html, { url })` throws
+  // on an unparseable `url`. The real caller (U5) feeds
   // safeFetch's already-validated finalUrl, so this is defense in depth — an
   // invalid URL degrades to `bare` rather than throwing.
   if (hostnameOf(url) === undefined) {
