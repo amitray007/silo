@@ -43,6 +43,9 @@ export interface ListViewState {
   links: LinkJson[];
   isLoading: boolean;
   isError: boolean;
+  /** A page has loaded before, so a later failure keeps the rows on screen. */
+  hasData: boolean;
+  refetch: () => void;
   error: ApiError | undefined;
   hasNextPage: boolean | undefined;
   isFetchingNextPage: boolean;
@@ -52,9 +55,16 @@ export interface ListViewState {
 export function useListView(tag?: string, feedId?: string, tab: FeedTab = 'inbox'): ListViewState {
   const library = useInfiniteLinks(tag, { enabled: !feedId });
   const feed = useFeedPosts(feedId ?? '', Boolean(feedId), tab);
-  const { data, isLoading, isError, error, hasNextPage, isFetchingNextPage, fetchNextPage } = feedId
-    ? feed
-    : library;
+  const {
+    data,
+    isLoading,
+    isError,
+    error,
+    hasNextPage,
+    isFetchingNextPage,
+    fetchNextPage,
+    refetch,
+  } = feedId ? feed : library;
 
   const links = data?.pages.flatMap((page) => page.links) ?? [];
 
@@ -64,6 +74,8 @@ export function useListView(tag?: string, feedId?: string, tab: FeedTab = 'inbox
     links,
     isLoading,
     isError,
+    hasData: data !== undefined,
+    refetch,
     error: error as ApiError | undefined,
     hasNextPage,
     isFetchingNextPage,

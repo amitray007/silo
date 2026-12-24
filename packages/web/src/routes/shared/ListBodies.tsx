@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { LinkJson } from '../../api/types';
 import { DayGroup } from '../../components/DayGroup';
+import { InlineRetry } from '../../components/InlineRetry';
 import { Spinner } from '../../components/Spinner';
 import { bucketByDay, bucketFeedPosts } from '../../lib/buckets';
 import { useIntersectionPrefetch } from '../../lib/useIntersectionPrefetch';
@@ -11,13 +12,16 @@ import type { ListViewState } from './useListView';
 export function LoadMore({
   hasNextPage,
   isFetchingNextPage,
+  isError,
   fetchNextPage,
 }: {
   hasNextPage: boolean | undefined;
   isFetchingNextPage: boolean;
+  isError: boolean;
   fetchNextPage: () => void;
 }) {
-  const canPrefetch = Boolean(hasNextPage) && !isFetchingNextPage;
+  // A failed query must not prefetch again on its own, or it repeats without end.
+  const canPrefetch = Boolean(hasNextPage) && !isFetchingNextPage && !isError;
   const sentinelRef = useIntersectionPrefetch(fetchNextPage, { enabled: canPrefetch });
 
   return (
@@ -70,6 +74,7 @@ function LinkListBody({
   links,
   hasNextPage,
   isFetchingNextPage,
+  isError,
   fetchNextPage,
   emptyState,
   plain,
@@ -77,6 +82,7 @@ function LinkListBody({
   links: LinkJson[];
   hasNextPage: boolean | undefined;
   isFetchingNextPage: boolean;
+  isError: boolean;
   fetchNextPage: () => void;
   emptyState: ReactNode;
   plain: boolean;
@@ -93,6 +99,7 @@ function LinkListBody({
       <LoadMore
         hasNextPage={hasNextPage}
         isFetchingNextPage={isFetchingNextPage}
+        isError={isError}
         fetchNextPage={fetchNextPage}
       />
     </div>
@@ -108,15 +115,19 @@ function LinkListBody({
  */
 export function ListBody(state: ListViewState, emptyState: ReactNode, plain = false): ReactNode {
   if (state.isLoading) return <LoadingState />;
-  if (state.isError && state.error) return <ErrorState error={state.error} />;
+  if (state.isError && state.error && !state.hasData) return <ErrorState error={state.error} />;
   return (
-    <LinkListBody
-      links={state.links}
-      hasNextPage={state.hasNextPage}
-      isFetchingNextPage={state.isFetchingNextPage}
-      fetchNextPage={state.fetchNextPage}
-      emptyState={emptyState}
-      plain={plain}
-    />
+    <>
+      {state.isError && <InlineRetry message="Couldn't refresh" onRetry={state.refetch} />}
+      <LinkListBody
+        links={state.links}
+        hasNextPage={state.hasNextPage}
+        isFetchingNextPage={state.isFetchingNextPage}
+        isError={state.isError}
+        fetchNextPage={state.fetchNextPage}
+        emptyState={emptyState}
+        plain={plain}
+      />
+    </>
   );
 }

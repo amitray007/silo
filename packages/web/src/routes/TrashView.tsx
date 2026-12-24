@@ -5,6 +5,7 @@ import { ContentHeader } from '../components';
 import { CenteredPanel } from '../components/CenteredPanel';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { DeleteForeverDialog } from '../components/DeleteForeverDialog';
+import { InlineRetry } from '../components/InlineRetry';
 import { TrashIcon } from '../components/NavIcons';
 import { ReaderLayout } from '../components/reader/ReaderLayout';
 import { StickerSlot } from '../components/stickers/StickerSlot';
@@ -155,7 +156,7 @@ function TrashBody({
 /** Trash keeps its list, per-link actions, and purge policy beside the shared reader. */
 export function TrashView() {
   const { data: counts } = useCounts();
-  const { data, isLoading, isError, hasNextPage, isFetchingNextPage, fetchNextPage } =
+  const { data, isLoading, isError, hasNextPage, isFetchingNextPage, fetchNextPage, refetch } =
     useTrashList();
   const fetchMore = useFetchMoreLinks(fetchNextPage);
   const [deleteId, setDeleteId] = useState<string | null>(null);
@@ -178,6 +179,7 @@ export function TrashView() {
       </ContentHeader>
       <div className="silo-content-body">
         <div className="silo-content-col silo-route-fade">
+          {isError && data && <InlineRetry message="Couldn't refresh" onRetry={() => refetch()} />}
           <TrashBody
             loading={isLoading}
             isError={isError && !data}
@@ -188,6 +190,7 @@ export function TrashView() {
           <LoadMore
             hasNextPage={hasNextPage}
             isFetchingNextPage={isFetchingNextPage}
+            isError={isError}
             fetchNextPage={fetchMore}
           />
         </div>

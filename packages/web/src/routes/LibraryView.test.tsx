@@ -328,3 +328,41 @@ describe('LibraryView header (no paste box)', () => {
     expect(screen.getByRole('heading', { name: 'Library' })).toBeDefined();
   });
 });
+
+describe('a failed refresh', () => {
+  beforeEach(() => {
+    FakeIntersectionObserver.instances = [];
+    vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({})));
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps the loaded rows, offers Retry, and stops prefetching', () => {
+    const refetch = vi.fn();
+    const fetchNextPage = vi.fn().mockResolvedValue({ data: undefined });
+    mockUseInfiniteLinks({
+      data: {
+        pages: [{ links: [link({ id: '1', title: 'Kept row' })], nextCursor: 'next' }],
+        pageParams: [undefined],
+      },
+      isError: true,
+      error: new ApiError(0, 'network_error', 'offline'),
+      hasNextPage: true,
+      fetchNextPage,
+      refetch,
+    });
+
+    renderLibraryView();
+
+    expect(screen.getByText('Kept row')).toBeTruthy();
+    expect(screen.getByText("Couldn't refresh")).toBeTruthy();
+    for (const observer of FakeIntersectionObserver.instances) observer.fire(true);
+    expect(fetchNextPage).not.toHaveBeenCalled();
+    screen.getByRole('button', { name: 'Retry' }).click();
+    expect(refetch).toHaveBeenCalled();
+  });
+});

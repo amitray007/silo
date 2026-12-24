@@ -2789,3 +2789,29 @@
     min-width: 0;
   }
 }
+
+.silo-inline-retry {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 6px 12px;
+  color: var(--mut);
+  font-size: var(--text-sm);
+}
+.silo-inline-retry button {
+  min-height: 28px;
+  border: 0.5px solid var(--line);
+  border-radius: 6px;
+  padding: 0 10px;
+  background: var(--bg2);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+@media (pointer: coarse) {
+  .silo-inline-retry button {
+    min-height: 44px;
+  }
+}
