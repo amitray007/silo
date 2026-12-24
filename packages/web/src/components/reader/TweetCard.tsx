@@ -21,6 +21,7 @@ type Row = {
   /** How the media proxy names this post: `after-2`; the saved post needs none. */
   scope: string | undefined;
   saved: boolean;
+  article: TweetSource['article'];
 };
 
 function savedRow(source: TweetSource): Row {
@@ -33,6 +34,7 @@ function savedRow(source: TweetSource): Row {
     hasPoster: Boolean(source.thumbnailUrl),
     scope: undefined,
     saved: true,
+    article: source.article,
   };
 }
 
@@ -51,6 +53,7 @@ function threadRows(source: TweetSource): Row[] {
       hasPoster: Boolean(post.thumbnailUrl),
       scope: `${side}-${index}`,
       saved: false,
+      article: undefined,
     }));
   return [
     ...thread('before', source.threadBefore),
@@ -132,6 +135,22 @@ function Media({ linkId, row }: { linkId: string; row: Row }) {
   );
 }
 
+/** The X article the post shares: its title, then one paragraph per blank-line block. */
+function Article({ article }: { article: TweetSource['article'] }) {
+  if (!article) return null;
+  return (
+    <div className="silo-tweet-article">
+      <h3>{article.title}</h3>
+      {article.text.split(/\n{2,}/).map((paragraph, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: paragraphs come from one immutable string
+        <p key={index}>
+          <PostText text={paragraph} />
+        </p>
+      ))}
+    </div>
+  );
+}
+
 function Who({ source }: { source: TweetSource }) {
   return (
     <>
@@ -182,6 +201,7 @@ function ThreadRow({
             <PostText text={row.text} />
           </p>
         )}
+        <Article article={row.article} />
         <Media linkId={linkId} row={row} />
         <PostedTime raw={row.postedAt} />
         <Stats counts={row.counts} compact={!row.saved} />
@@ -226,6 +246,7 @@ function SingleCard({ linkId, source }: { linkId: string; source: TweetSource })
       <p>
         <PostText text={source.text} />
       </p>
+      <Article article={source.article} />
       <Media linkId={linkId} row={savedRow(source)} />
       <PostedTime raw={source.postedAt} />
       <Stats counts={source} />

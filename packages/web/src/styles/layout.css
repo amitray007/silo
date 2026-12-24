@@ -636,6 +636,18 @@
   white-space: pre-wrap;
   margin: 0;
 }
+.silo-tweet-article {
+  overflow-wrap: anywhere;
+}
+.silo-tweet-article h3 {
+  margin: 16px 0 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.silo-tweet-article p {
+  margin-top: 12px;
+}
 /* X's own layouts: one item full width, two side by side, three with a tall lead, four in a grid. */
 .silo-tweet-media {
   display: grid;

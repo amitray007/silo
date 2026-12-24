@@ -51,6 +51,8 @@
  *                            generic X-logo) og:image `imageUrl` with this
  *                            when present — see that module's doc comment.)
  *
+ *   article               -> article (title and plain text, see `x-article.ts`)
+ *
  *   thread[] (same author, minus the saved post) -> threadBefore / threadAfter
  *                            (id, text, created_at -> postedAt, likes, reposts,
  *                            replies, media -> mediaUrls / thumbnailUrl; up to
@@ -65,6 +67,8 @@ import type { SourceData } from '@silo/core';
 import { sourceDataSchema, THREAD_SIDE_MAX, twitterThreadPostSchema } from '@silo/core';
 import type { SafeFetchResult } from '../fetch/safe-fetch.js';
 import { fetchJsonObject } from './fetch-json.js';
+import { asObject, clampText } from './json-shape.js';
+import { xArticle } from './x-article.js';
 
 /** The subset of FxEmbed's `author` object this enricher actually reads. */
 interface FxEmbedAuthor {
@@ -102,6 +106,8 @@ interface FxEmbedTweet {
   lang?: unknown;
   possibly_sensitive?: unknown;
   media?: unknown;
+  /** Present on a post that shares an X article. */
+  article?: unknown;
 }
 
 /** The status envelope: `{ code, message, tweet }`. */
@@ -242,19 +248,6 @@ function optionalFields(tweet: FxEmbedTweet, author: FxEmbedAuthor | undefined) 
 
 type ThreadPost = NonNullable<TwitterSourceData['threadBefore']>[number];
 
-/** Cuts text to `max` UTF-16 units without leaving half of a surrogate pair, which Postgres jsonb rejects. */
-function clampText(text: string, max: number): string {
-  if (text.length <= max) return text;
-  const last = text.charCodeAt(max - 1);
-  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
-}
-
-function asObject(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === 'object'
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
 function screenNameOf(tweet: Record<string, unknown>): string | undefined {
   const name = asObject(tweet.author)?.screen_name;
   return typeof name === 'string' ? name.toLowerCase() : undefined;
@@ -318,8 +311,10 @@ function tweetCandidate(tweet: FxEmbedTweet): Record<string, unknown> {
     tweet.author !== null && typeof tweet.author === 'object'
       ? (tweet.author as FxEmbedAuthor)
       : undefined;
+  const article = xArticle(tweet.article);
   return {
     kind: 'twitter',
+    ...(article ? { article } : {}),
     text: typeof tweet.text === 'string' ? clampText(tweet.text, 4_000) : tweet.text,
     authorHandle: author?.screen_name,
     authorName: author?.name,

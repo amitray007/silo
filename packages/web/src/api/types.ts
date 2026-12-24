@@ -110,6 +110,9 @@ export type SourceData =
        * were stored. Media is served through `/source-media/{before|after}-N-M`. */
       threadBefore?: TweetThreadPost[];
       threadAfter?: TweetThreadPost[];
+      /** The X article the post shares, as plain text with blank lines between
+       * paragraphs. Only single-link reads carry it. */
+      article?: { title: string; text: string };
     }
   | {
       kind: 'github';

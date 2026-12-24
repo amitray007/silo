@@ -22,17 +22,25 @@ function count(text: string, char: string): number {
   return text.split(char).length - 1;
 }
 
-/** Drops sentence punctuation and unmatched closing brackets that trail a URL. */
+/**
+ * Drops sentence punctuation and unmatched closing brackets that trail a URL.
+ * Counts brackets once, so a very long run stays linear.
+ */
 function trimUrl(raw: string): string {
-  let url = raw;
-  for (;;) {
-    const last = url.at(-1);
-    if (last === undefined) return url;
-    const opener = CLOSERS[last];
-    const unmatched = opener !== undefined && count(url, last) > count(url, opener);
-    if (!TRAILING_PUNCTUATION.has(last) && !unmatched) return url;
-    url = url.slice(0, -1);
+  const unmatched = new Map(
+    Object.entries(CLOSERS).map(([closer, opener]) => [
+      closer,
+      count(raw, closer) - count(raw, opener),
+    ]),
+  );
+  let end = raw.length;
+  for (; end > 0; end -= 1) {
+    const last = raw.charAt(end - 1);
+    const extra = unmatched.get(last) ?? 0;
+    if (!TRAILING_PUNCTUATION.has(last) && extra <= 0) break;
+    unmatched.set(last, extra - 1);
   }
+  return raw.slice(0, end);
 }
 
 /** The safe href for `url`, or `undefined` when it is not a plain http(s) address. */

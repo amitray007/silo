@@ -261,12 +261,13 @@ export function toTrashLinkJson(link: LinkSummaryWithTags, cleaner: UrlCleaner):
  * actually wants.
  */
 type SummarySourceData =
-  | Exclude<SourceData, { kind: 'feed_media' }>
-  | Omit<Extract<SourceData, { kind: 'feed_media' }>, 'content'>;
+  | Exclude<SourceData, { kind: 'feed_media' | 'twitter' }>
+  | Omit<Extract<SourceData, { kind: 'feed_media' }>, 'content'>
+  | Omit<Extract<SourceData, { kind: 'twitter' }>, 'article'>;
 export type SummaryLinkJson = Omit<LinkJson, 'sourceData'> & { sourceData: SummarySourceData };
 export type SnippetLinkJson = Omit<SummaryLinkJson, 'extractedText'> & { snippet: string | null };
 
-/** Raw publisher notes belong only in single-link detail responses. */
+/** Long source text (publisher notes, X articles) belongs only in single-link detail responses. */
 export function toSummaryLinkJson(
   link: Omit<LinkSummaryWithTags, 'searchVector'>,
   cleaner: UrlCleaner,
@@ -274,6 +275,10 @@ export function toSummaryLinkJson(
   const base = toLinkJson(link, cleaner);
   if (base.sourceData.kind === 'feed_media') {
     const { content: _content, ...sourceData } = base.sourceData;
+    return { ...base, sourceData };
+  }
+  if (base.sourceData.kind === 'twitter') {
+    const { article: _article, ...sourceData } = base.sourceData;
     return { ...base, sourceData };
   }
   return base;

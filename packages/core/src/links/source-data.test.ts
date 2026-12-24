@@ -525,3 +525,34 @@ describe('feed media optional URLs', () => {
     expect(parsed).not.toHaveProperty('imageUrl', expect.anything());
   });
 });
+
+describe('twitter article', () => {
+  const post = {
+    kind: 'twitter',
+    text: 'https://x.com/i/article/42',
+    authorHandle: 'sample_writer',
+    authorName: 'Sample Writer',
+    likes: 0,
+    reposts: 0,
+    replies: 0,
+    quotes: 0,
+    bookmarks: 0,
+  };
+  const parse = (article: unknown) => sourceDataSchema.safeParse({ ...post, article });
+
+  it('accepts a title and text', () => {
+    expect(parse({ title: 'On paper kites', text: 'First.\n\nSecond.' }).success).toBe(true);
+  });
+
+  it('rejects unknown keys, empty values and oversize values', () => {
+    for (const article of [
+      { title: 'A', text: 'B', extra: true },
+      { title: '', text: 'B' },
+      { title: 'A', text: '' },
+      { title: 'a'.repeat(501), text: 'B' },
+      { title: 'A', text: 'b'.repeat(100_001) },
+    ]) {
+      expect(parse(article).success).toBe(false);
+    }
+  });
+});
