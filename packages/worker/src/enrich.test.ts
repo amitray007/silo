@@ -462,7 +462,7 @@ describeIfPg('enrichLink (integration)', () => {
     }
   });
 
-  it('a missing feed post settles into its own trash without leaking into library trash', async () => {
+  it('keeps a feed post whose page is not live yet and records it as bare', async () => {
     const result = await pool.query<{ id: string }>(
       "insert into feeds (feed_url, title, format, next_poll_at) values ('https://example.com/missing-post-feed', 'Publisher', 'rss', now()) returning id",
     );
@@ -477,12 +477,21 @@ describeIfPg('enrichLink (integration)', () => {
       post.id,
       stubDeps({ ok: false, reason: 'not-found', detail: '404' }),
     );
-    expect(await core.getById(post.id)).toBeNull();
-    expect(
-      (await pool.query('select deleted_at from links where id = $1', [post.id])).rows[0]
-        ?.deleted_at,
-    ).not.toBeNull();
-    expect((await core.listTrash()).links.map((row) => row.id)).not.toContain(post.id);
+    expect(await core.getById(post.id)).toMatchObject({ deletedAt: null, captureStatus: 'bare' });
+  });
+
+  it.each([
+    ['extracted text', "update links set extracted_text = 'Saved article' where id = $1"],
+    ['notes', "update links set notes = 'Read this' where id = $1"],
+    [
+      'highlights',
+      "insert into highlights (link_id, quote, color, start_offset) values ($1, 'q', 'yellow', 0)",
+    ],
+  ])('keeps a dead link that has %s', async (what, seed) => {
+    const id = await newLink(`https://example.com/dead-${what.replace(' ', '-')}`);
+    await pool.query(seed, [id]);
+    await enrichMod.enrichLink(id, stubDeps({ ok: false, reason: 'not-found', detail: '404' }));
+    expect(await core.getById(id)).toMatchObject({ deletedAt: null, captureStatus: 'bare' });
   });
 
   async function newLink(url: string): Promise<string> {

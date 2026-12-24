@@ -121,11 +121,8 @@ const defaultDeps: EnrichLinkDeps = {
  * distinction is about honesty of what silo actually captured, not about
  * whether a future retry is allowed.
  *
- * `not-found` (a true 404/410) is handled here only to keep this switch
- * exhaustive (`satisfies never`) — the worker branches on it BEFORE this
- * function is ever called (plan 025 U4: 404/410 → silent trash, never
- * recorded as a capture status), so `'bare'` is never actually observed
- * for this reason in practice.
+ * `not-found` (404/410) reaches this only for a link that is not trashed: a
+ * feed post, or a link that holds text, notes or highlights (see `softDelete`).
  */
 function mapSafeFetchFailureToStatus(
   reason: Exclude<SafeFetchResult, { ok: true }>['reason'],
@@ -459,13 +456,9 @@ async function enrichFullLink(
     const sourceData = youtube?.sourceData ?? enrichedSource;
     const postText = twitterTextFields(sourceData);
 
-    // A confirmed 404/410 (plan 025 U4): the target genuinely no longer exists,
-    // not merely unreachable/blocked/slow — silently trash it and stop. This is
-    // terminal, so it bypasses `recordEnrichment` entirely (there is no capture
-    // status to record; the link is gone). Every OTHER fetch failure (blocked,
-    // rate-limited, 5xx, timeout, DNS, etc.) still flows to the existing
-    // `mapSafeFetchFailureToStatus` -> `recordEnrichment` degraded path below —
-    // those mean "couldn't fetch right now", not "doesn't exist".
+    // A confirmed 404/410 (plan 025 U4) silently trashes a link that holds
+    // nothing worth keeping. `softDelete` decides; when it declines, the failure
+    // is recorded like any other ("couldn't fetch", not "gone").
     // A re-run of a `full` link (floor `full`) never trashes it: it takes the
     // degraded branch below and stays `full` with its old data.
     if (!fetchResult.ok && fetchResult.reason === 'not-found' && !holdFull) {

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   db,
+  highlights,
   linkReaderPrefs,
   links,
   linkTags,
@@ -1510,6 +1511,16 @@ export async function removeTag(linkId: string, tagName: string): Promise<void> 
   await db.delete(linkTags).where(and(eq(linkTags.linkId, linkId), eq(linkTags.tagId, tag.id)));
 }
 
+/** A dead address may only trash a library link that holds nothing to read or keep. */
+function nothingToLose(): SQL {
+  return sql`(${links.feedId} is null
+    and coalesce(${links.extractedText}, '') = ''
+    and coalesce(${links.notes}, '') = ''
+    and ${links.readerSource} is distinct from 'extension'
+    and not exists (select 1 from ${highlights} where ${highlights.linkId} = ${links.id})
+    and not exists (select 1 from ${pageSnapshots} where ${pageSnapshots.linkId} = ${links.id}))`;
+}
+
 /** Soft-delete: move a live link to trash by setting `deleted_at`. */
 export async function softDelete(
   id: string,
@@ -1523,9 +1534,7 @@ export async function softDelete(
     .where(
       and(
         feedId ? whereFeed(feedId, eq(links.id, id)) : whereLibrary(eq(links.id, id)),
-        automatic
-          ? sql`(${links.readerSource} is distinct from 'extension' and not exists (select 1 from ${pageSnapshots} where ${pageSnapshots.linkId} = ${links.id}))`
-          : undefined,
+        automatic ? nothingToLose() : undefined,
       ),
     )
     .returning();
