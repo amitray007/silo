@@ -35,6 +35,16 @@ function sourceMatches(source: string, ancestor: URL, page: URL): boolean {
   return ancestor.port === '';
 }
 
+/** A direct frame loads the stored link address, which an `https:` page refuses if it is `http:`. */
+export function loadsDirectly(
+  page: Parameters<typeof allowsFraming>[0] & { finalUrl: string },
+  url: string,
+  origin: string,
+): boolean {
+  const mixed = new URL(url).protocol === 'http:' && new URL(origin).protocol === 'https:';
+  return !mixed && allowsFraming(page, page.finalUrl, origin);
+}
+
 /** Multiple enforced CSP policies intersect. The first duplicate directive wins per policy. */
 export function allowsFraming(
   headers: { contentSecurityPolicy?: string; xFrameOptions?: string },
