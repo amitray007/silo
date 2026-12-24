@@ -737,6 +737,13 @@ describe('CommandPalette', () => {
    * library's.
    */
   describe('page scoping (library vs trash vs tag)', () => {
+    it('scopes to a tag whose name holds a percent sign', async () => {
+      mockFetchByPath({ '/api/tags': { tags: [] }, '/api/links': { links: [] } });
+      await renderPalette('/tags/100%25');
+      pressCmdK();
+      expect(screen.getByRole('combobox').getAttribute('placeholder')).toBe('Search #100%…');
+    });
+
     it('on the Library route (/), an empty query shows recent LIBRARY links via GET /api/links (unscoped)', async () => {
       mockFetchByPath({
         '/api/tags': { tags: [] },
