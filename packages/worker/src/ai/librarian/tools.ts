@@ -1,4 +1,3 @@
-import { canonicalize } from '@silo/core';
 import type { LibrarianToolSource } from '@silo/core/ai-credential';
 import { jsonSchema, type Tool, tool, type UIMessage } from 'ai';
 
@@ -19,8 +18,10 @@ function needsApproval(name: string, input: Record<string, unknown>): boolean {
     (name === 'rename_tag' && input.merge === true)
   );
 }
-function canonicalAddresses(candidates: string[]): string[] {
-  return candidates.map(canonicalize).flatMap(({ canonical, ok }) => (ok ? [canonical] : []));
+/** The full address a candidate names. Its query, fragment and credentials count as part of it. */
+function exactAddress(candidate: string): string | undefined {
+  const address = /^[a-z][a-z\d+.-]*:\/\//i.test(candidate) ? candidate : `https://${candidate}`;
+  return URL.canParse(address) ? new URL(address).href : undefined;
 }
 
 /** Each word with and without the punctuation a sentence or Markdown link puts around it. */
@@ -36,15 +37,15 @@ function ownerAddresses(messages: readonly UIMessage[]): ReadonlySet<string> {
     .filter((message) => message.role === 'user')
     .flatMap((message) => message.parts)
     .flatMap((part) => (part.type === 'text' ? typedWords(part.text) : []));
-  return new Set(canonicalAddresses(words.filter(Boolean)));
+  return new Set(words.flatMap((word) => exactAddress(word) ?? []));
 }
 
 function allTyped(input: Record<string, unknown>, typed: ReadonlySet<string>): boolean {
   const requested = [input.url, input.urls].flat().filter((address) => address !== undefined);
   return requested.every((address) => {
     if (typeof address !== 'string') return false;
-    const [canonical] = canonicalAddresses([address]);
-    return canonical !== undefined && typed.has(canonical);
+    const exact = exactAddress(address);
+    return exact !== undefined && typed.has(exact);
   });
 }
 

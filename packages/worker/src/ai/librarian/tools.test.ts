@@ -102,6 +102,9 @@ it.each([
   ['a Markdown link', 'subscribe_feed', { url: 'https://blog.example/feed' }, 'not-applicable'],
   ['a batch of typed ones', 'capture_link', { urls: ['example.com/a'] }, 'not-applicable'],
   ['another path', 'capture_link', { url: 'https://example.com/a?q=1' }, 'user-approval'],
+  ['an added utm', 'capture_link', { url: 'https://example.com/a?utm_id=1' }, 'user-approval'],
+  ['an added fragment', 'capture_link', { url: 'https://example.com/a#x' }, 'user-approval'],
+  ['added credentials', 'capture_link', { url: 'https://x@example.com/a' }, 'user-approval'],
   [
     'one unknown in a batch',
     'capture_link',
