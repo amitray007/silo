@@ -12,6 +12,7 @@ import { isChallengePage } from './challenge-page.js';
 import { FULL_TEXT_THRESHOLD } from './extract-constants.js';
 import type { PageContent } from './reader-page.js';
 import { extractPage } from './reader-worker.js';
+import { hasSpaWallMarkers } from './spa-wall.js';
 
 // PRIVACY: deliberately does NOT include `metascraper-logo-favicon` — it
 // performs a third-party favicon fetch per row, which violates silo's
@@ -27,34 +28,6 @@ const scraper = metascraper([
 ]);
 
 const HTML_CONTENT_TYPES = ['text/html', 'application/xhtml+xml'];
-
-/**
- * SPA/JS-wall markers checked against the raw HTML: an empty root/app mount
- * point, or a `<noscript>` telling the user to enable JavaScript. Either is
- * strong evidence the server sent a shell and the real content only exists
- * after client-side rendering — exactly the case static extraction cannot
- * recover text for (short of embedded-JSON, tier 3).
- */
-// Linear-time by construction (CodeQL js/polynomial-redos): the prefix before
-// `id=` matches either one non-quote/non-`>` char OR a fully-quoted "..."/'...'
-// string as a single alternative, so any given stretch of input can only be
-// consumed one way — no ambiguity for the backtracker to explore, unlike the
-// original `[^>]*...[^>]*` (which let both sides claim the same characters).
-const SPA_ROOT_MARKER =
-  /<div\b(?:[^>"']|"[^"]*"|'[^']*')*?\bid=["'](?:root|app)["'][^>]*>\s*<\/div>/i;
-// `<noscript>` blocks are short and never nested, so instead of one regex
-// spanning the whole tag with two lazy `[\s\S]*?` gaps (the ReDoS-prone
-// shape), split the check: enumerate every `<noscript ...>...</noscript>`
-// block with a bounded, single-purpose regex, then test each block's
-// (typically tiny) contents separately for the "enable javascript" phrase.
-// The `g` flag + matchAll is load-bearing: a page can carry multiple
-// noscript blocks (the standard Google-Tag-Manager install puts a GTM
-// `<noscript><iframe .../></noscript>` BEFORE the app-shell's enable-JS one),
-// and the original `[\s\S]*?` regex scanned across block boundaries, so it
-// matched the phrase in ANY block. Inspecting only the first block would
-// miss the GTM-first ordering (a real SPA wall) — so we scan them all.
-const NOSCRIPT_BLOCK = /<noscript\b[^>]*>([^<]*(?:<(?!\/noscript>)[^<]*)*)<\/noscript>/gi;
-const ENABLE_JS_PHRASE = /enable\s+javascript/i;
 
 export type CaptureStatus = 'full' | 'partial' | 'bare';
 
@@ -124,16 +97,6 @@ function hostnameOf(url: string): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-/** SPA/JS-wall heuristic over the raw HTML string (cheap, no DOM needed). */
-function hasSpaWallMarkers(html: string): boolean {
-  if (SPA_ROOT_MARKER.test(html)) return true;
-  // Test every `<noscript>` block, not just the first — see NOSCRIPT_BLOCK.
-  for (const match of html.matchAll(NOSCRIPT_BLOCK)) {
-    if (ENABLE_JS_PHRASE.test(match[1] ?? '')) return true;
-  }
-  return false;
 }
 
 function hasUsableMetadata(fields: MetascraperFields): boolean {
