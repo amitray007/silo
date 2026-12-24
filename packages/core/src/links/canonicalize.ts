@@ -57,6 +57,9 @@ const ALLOWED_PROTOCOLS: ReadonlySet<string> = new Set(['http:', 'https:']);
  */
 const MAX_URL_LENGTH = 8192;
 
+/** `#/…` and `#!…` address separate pages of a hash-routed site. */
+const ROUTE_FRAGMENT = /^#[/!]/;
+
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 /** `example.com:8080` and `localhost:3000` also look like a scheme. */
 const HOST_WITH_PORT = /^([^/?#:]+\.[^/?#:]+|localhost):\d+(?=$|[/?#])/i;
@@ -106,8 +109,8 @@ export type CanonicalizeResult = {
 /**
  * Normalize a URL into a stable, dedup-friendly canonical form.
  *
- * Wraps `normalize-url@9`: forces https, strips hash/www/trailing-slash and
- * auth, sorts query parameters, and strips known tracking parameters (utm_*
+ * Wraps `normalize-url@9`: forces https, strips www/trailing-slash, auth and
+ * any fragment that is not a route (`#/`, `#!`), sorts query parameters, and strips known tracking parameters (utm_*
  * plus common ad-platform params — see `TRACKING_QUERY_PARAMETERS`) while
  * preserving non-tracking, page-defining params (e.g. `?id=123`).
  *
@@ -139,7 +142,7 @@ export function canonicalize(rawUrl: string): CanonicalizeResult {
     const canonical = normalizeUrl(url, {
       defaultProtocol: 'https',
       forceHttps: true,
-      stripHash: true,
+      stripHash: !ROUTE_FRAGMENT.test(new URL(url).hash),
       stripWWW: true,
       removeTrailingSlash: true,
       sortQueryParameters: true,

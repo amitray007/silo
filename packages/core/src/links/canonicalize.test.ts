@@ -176,10 +176,11 @@ describe('canonicalize', () => {
       expect(result.canonical).toBe('https://example.com/page');
     });
 
-    it('strips the hash fragment entirely, including any URL after it', () => {
-      const result = canonicalize('https://example.com/page#/client-side/route?x=1');
-      expect(result.ok).toBe(true);
-      expect(result.canonical).toBe('https://example.com/page');
+    it.each([
+      'https://matrix.to/#/room:example.org',
+      'https://example.com/page#!/client-side/route?x=1',
+    ])('keeps a route fragment: %s', (url) => {
+      expect(canonicalize(url)).toEqual({ canonical: url, ok: true });
     });
 
     it('lowercases the host but preserves path case', () => {
