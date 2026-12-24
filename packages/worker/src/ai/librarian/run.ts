@@ -198,6 +198,9 @@ export async function runLibrarian(request: LibrarianRequest): Promise<Response>
                   return previous?.metadata == null || !isDeepStrictEqual(previous, message);
                 }),
             );
+        } catch (error) {
+          logAiFailure('librarian', promptVersion, 'save_failed');
+          throw error;
         } finally {
           request.endRun?.();
         }

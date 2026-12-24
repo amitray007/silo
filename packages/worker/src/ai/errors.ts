@@ -69,7 +69,7 @@ export function aiErrorCode(error: unknown): AiErrorCode {
 export function logAiFailure(
   feature: string,
   version: number,
-  code: AiErrorCode | 'invalid_output',
+  code: AiErrorCode | 'invalid_output' | 'save_failed',
 ): void {
   console.warn(`silo ai: ${feature}@v${version} failed (${code})`);
 }

@@ -114,7 +114,9 @@ export async function librarianTools(
         const full = toolText(outcome);
         const notice = `\n[Output truncated at ${OUTPUT_CAP} characters. For a long article, call get_link again with textWindow.]`;
         const text =
-          full.length > OUTPUT_CAP ? `${full.slice(0, OUTPUT_CAP - notice.length)}${notice}` : full;
+          full.length > OUTPUT_CAP
+            ? `${full.slice(0, OUTPUT_CAP - notice.length).toWellFormed()}${notice}`
+            : full;
         if (outcome.isError) throw new Error(text);
         return text;
       },

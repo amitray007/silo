@@ -633,6 +633,35 @@ describe('Librarian streaming', () => {
     if (approved) expect(call).toHaveBeenCalledExactlyOnceWith(name, input, undefined);
     else expect(call).not.toHaveBeenCalled();
   });
+  it('logs a fixed code when the reply cannot be saved', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.mocked(saveChatMessages).mockRejectedValueOnce(new Error('SENTINEL_SECRET'));
+    vi.mocked(resolveAiFeatureCredential).mockResolvedValue(credential);
+    vi.mocked(getLibrarianToolSource).mockReturnValue(undefined);
+    vi.mocked(languageModelFor).mockReturnValue(
+      new MockLanguageModelV4({
+        doStream: async () => ({
+          stream: new ReadableStream({
+            start(c) {
+              c.close();
+            },
+          }),
+        }),
+      }),
+    );
+    const response = await runLibrarian({
+      chatId: 'chat',
+      messages: [{ id: 'u', role: 'user', parts: [{ type: 'text', text: 'Hi' }] }],
+      link: null,
+    });
+    await response.text().catch(() => '');
+    await vi.waitFor(() =>
+      expect(warn).toHaveBeenCalledWith('silo ai: librarian@v1 failed (save_failed)'),
+    );
+    expect(warn.mock.calls.flat().join(' ')).not.toContain('SENTINEL_SECRET');
+    warn.mockRestore();
+  });
+
   it('maps streamed provider errors to fixed codes', async () => {
     const spies = ['error', 'warn', 'log'].map((method) =>
       vi.spyOn(console, method as 'error').mockImplementation(() => {}),

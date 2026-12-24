@@ -24,6 +24,12 @@ describe('Librarian tools', () => {
     expect(output).toContain('Output truncated');
     expect(output).toHaveLength(24000);
     expect(call).toHaveBeenCalledWith('get_link', { id: 'link' }, signal);
+    // An emoji sits on the cut at every offset parity.
+    for (const lead of ['', 'x']) {
+      call.mockResolvedValue({ text: lead + '\u{1F600}'.repeat(13000), isError: false });
+      const cut = await execute({ id: 'link' }, { context: {}, toolCallId: 'test', messages: [] });
+      expect((cut as string).isWellFormed()).toBe(true);
+    }
     call.mockResolvedValue({
       text: 'full text: 32 chars (see structuredContent.extractedText)',
       structured: { extractedText: 'Hard work compounds over decades.' },
