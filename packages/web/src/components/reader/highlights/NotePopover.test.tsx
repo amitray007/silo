@@ -195,6 +195,20 @@ it('keeps the caret and does not save when the parent re-renders while typing', 
   expect(field.value).toBe('half a thou');
 });
 
+it('takes a newer saved note while untouched, and never writes over it', () => {
+  const item = resolved('a', 4, 9, 'yellow', 'old');
+  const props = setup(item);
+  const newer = { ...item, highlight: { ...item.highlight, note: 'from the phone' } };
+  props.view.rerender(
+    <NotePopover item={newer} all={[newer]} scroll={scroll} container={container} {...props} />,
+  );
+  const field = screen.getByRole('textbox', { name: 'Note' }) as HTMLTextAreaElement;
+  expect(field.value).toBe('from the phone');
+  fireEvent.blur(field);
+  props.view.unmount();
+  expect(props.onSetNote).not.toHaveBeenCalled();
+});
+
 describe('on a phone', () => {
   beforeEach(() => {
     vi.spyOn(window, 'matchMedia').mockImplementation(
