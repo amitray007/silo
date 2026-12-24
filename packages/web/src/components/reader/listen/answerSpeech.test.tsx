@@ -11,6 +11,7 @@ const fake = vi.hoisted(() => ({
   holdLoad: undefined as Promise<void> | undefined,
   holds: new Map<string, Promise<void>>(),
   disposed: [] as string[],
+  fail: () => {},
 }));
 
 vi.mock('./voiceModels', () => ({ useVoiceModel: vi.fn() }));
@@ -29,7 +30,14 @@ vi.mock('./engines', () => ({
 }));
 vi.mock('./player', () => ({
   Player: class {
-    constructor(private deps: { segments: () => { text: string }[] }) {}
+    constructor(
+      private deps: {
+        segments: () => { text: string }[];
+        events: { failed: (message: string) => void };
+      },
+    ) {
+      fake.fail = () => this.deps.events.failed('broken');
+    }
     start() {
       fake.started.push(
         this.deps
@@ -165,6 +173,16 @@ it('stops an answer that is playing', async () => {
   await act(async () => view.result.current.toggle());
   act(() => stopAnswerSpeech('a'));
   expect(view.result.current.phase).toBe('idle');
+});
+
+it('loads a fresh engine for the next try after the voice fails', async () => {
+  await speakAnswer('a', 'One.', prefs);
+  const loads = fake.loads.length;
+  fake.disposed.length = 0;
+  fake.fail();
+  expect(fake.disposed).toEqual(['phonon']);
+  await speakAnswer('a', 'One.', prefs);
+  expect(fake.loads).toHaveLength(loads + 1);
 });
 
 it('keeps the newer engine when an older load finishes last, and disposes the stale one', async () => {

@@ -94,7 +94,11 @@ function answerPlayer(): Player {
       sentence: () => {},
       buffering: () => {},
       finished: () => stopAnswerSpeech(now.key),
-      failed: () => stopAnswerSpeech(now.key),
+      failed: () => {
+        stopAnswerSpeech(now.key);
+        // The next try needs a fresh engine.
+        releaseVoice();
+      },
       firstAudio: () => {},
     },
   });
