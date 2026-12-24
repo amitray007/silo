@@ -82,6 +82,33 @@ describeIfPg('source retry (integration)', () => {
     expect(queueNext).not.toHaveBeenCalled();
   });
 
+  it('writes the text of an X post with its source data', async () => {
+    const link = await core.createLink({
+      url: 'https://x.com/sample_writer/status/20',
+      sourceKind: 'twitter',
+    });
+    await core.recordEnrichment(link.id, { status: 'partial', title: 'Kept' });
+    const tweet = {
+      text: 'the post itself',
+      author: { screen_name: 'sample_writer', name: 'Sample Writer' },
+    };
+
+    await retryMod.runSourceRetry(
+      { linkId: link.id, attempt: 1 },
+      async () => {},
+      async () => ({
+        ...repo,
+        html: JSON.stringify({ code: 200, message: 'OK', tweet }),
+      }),
+    );
+
+    expect(await core.getById(link.id)).toMatchObject({
+      title: 'Kept',
+      extractedText: 'the post itself',
+      sourceData: { kind: 'twitter', text: 'the post itself' },
+    });
+  });
+
   it('queues the next attempt while still rate limited', async () => {
     const link = await save('still');
     const queueNext = vi.fn(async () => {});

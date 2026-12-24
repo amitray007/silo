@@ -150,6 +150,15 @@ function clampToMax(value: string | undefined, max: number): string | undefined 
 }
 
 /**
+ * recordReader writes matching text atomically. A later transient capture miss
+ * must not replace that text while its current Reader is retained.
+ */
+function nextExtractedText(text: string | undefined) {
+  return sql`case when ${links.readerVersion} = ${READER_VERSION} and ${links.contentHtml} is not null
+    then ${links.extractedText} else coalesce(${text ?? null}, ${links.extractedText}) end`;
+}
+
+/**
  * Record an enrichment result onto a LIVE link: updates title/description/
  * imageUrl/siteName/extractedText + captureStatus, going through the
  * any-live predicate (`deleted_at IS NULL`) across library and feed posts,
@@ -257,10 +266,7 @@ export async function recordEnrichment(
         else coalesce(${parsed.description ?? null}, ${links.description}) end`,
       imageUrl: sql`coalesce(${parsed.imageUrl ?? null}, ${links.imageUrl})`,
       siteName: sql`coalesce(${parsed.siteName ?? null}, ${links.siteName})`,
-      // recordReader writes matching text atomically. A later transient capture
-      // miss must not replace that text while its current Reader is retained.
-      extractedText: sql`case when ${links.readerVersion} = ${READER_VERSION} and ${links.contentHtml} is not null
-        then ${links.extractedText} else coalesce(${parsed.text ?? null}, ${links.extractedText}) end`,
+      extractedText: nextExtractedText(parsed.text),
       // A newer request keeps its fields and floor until its successor records.
       captureStatus: sql`case when not (${completedRequest}) then 'enriching'::capture_status
         when ${links.readerSource} = 'extension' and length(coalesce(${links.extractedText}, '')) >= ${FULL_TEXT_THRESHOLD} then 'full'::capture_status
@@ -285,13 +291,22 @@ export async function recordEnrichment(
 
 /**
  * Write only a live link's per-source data, for a source fetch that runs apart
- * from a capture. Status, title, text and attempt counters stay as they are.
+ * from a capture. `text` is the full text that comes from that data (an X
+ * post). Status, title and attempt counters stay as they are.
  */
-export async function recordSourceData(linkId: string, captured: SourceData): Promise<void> {
+export async function recordSourceData(
+  linkId: string,
+  captured: SourceData,
+  text?: string,
+): Promise<void> {
   const sourceData = sourceDataSchema.parse(stripNuls(captured));
   await db
     .update(links)
-    .set({ sourceData, sourceKind: sourceData.kind })
+    .set({
+      sourceData,
+      sourceKind: sourceData.kind,
+      extractedText: nextExtractedText(clampToMax(text && stripNuls(text), FIELD_MAX.text)),
+    })
     .where(and(sql`${links.deletedAt} is null`, eq(links.id, linkId)));
 }
 

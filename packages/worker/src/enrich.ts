@@ -245,7 +245,7 @@ function savedPostParts({ text, article }: TwitterData): string[] {
  * earlier thread posts, then the later ones, in thread order. Empty for other
  * sources and for empty posts.
  */
-function twitterTextFields(sourceData: SourceData | undefined): { text?: string } {
+export function twitterTextFields(sourceData: SourceData | undefined): { text?: string } {
   if (sourceData?.kind !== 'twitter') return {};
   const thread = [...(sourceData.threadBefore ?? []), ...(sourceData.threadAfter ?? [])];
   const text = [...savedPostParts(sourceData), ...thread.map((post) => post.text)]

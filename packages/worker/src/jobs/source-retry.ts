@@ -1,6 +1,7 @@
 /**
  * The `enrich-source-retry` job: fetch a link's source data again after the
- * source's API was rate limited during capture. It writes only that data.
+ * source's API was rate limited during capture. It writes only that data,
+ * and for an X post the full text, which comes from it.
  */
 
 import { getById, getSetting, recordSourceData, SETTINGS_DEFAULTS } from '@silo/core';
@@ -11,7 +12,7 @@ import {
 } from '@silo/queue';
 import type { PgBoss } from 'pg-boss';
 import { z } from 'zod';
-import { keepStoredSourceFields, storedSource } from '../enrich.js';
+import { keepStoredSourceFields, storedSource, twitterTextFields } from '../enrich.js';
 import { type EnrichSourceDeps, enrichSource } from '../enrich-source/index.js';
 import { safeFetch } from '../fetch/safe-fetch.js';
 
@@ -45,7 +46,9 @@ export async function runSourceRetry(
   };
   const fresh = await enrichSource(link.sourceKind, link.url, { fetchFn, onRateLimited }, plugins);
   const sourceData = keepStoredSourceFields(storedSource(link), fresh);
-  if (sourceData) await recordSourceData(linkId, sourceData);
+  if (sourceData) {
+    await recordSourceData(linkId, sourceData, twitterTextFields(sourceData).text);
+  }
   if (rateLimited) await queueNext(linkId, attempt + 1);
 }
 
