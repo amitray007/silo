@@ -101,16 +101,24 @@ export async function searchLinks(query: string): Promise<SearchResponse> {
   return (await response.json()) as SearchResponse;
 }
 
-/** `GET /api/links[?tag=]` — Browse's whole-library / by-tag data source. */
-export async function browseLinks(filter: { tag?: string } = {}): Promise<BrowseResponse> {
-  const qs = filter.tag ? `?tag=${encodeURIComponent(filter.tag)}` : '';
-  const response = await apiFetch(`/api/links${qs}`, { method: 'GET' });
+function pageQuery(params: Record<string, string | undefined>): string {
+  const pairs = Object.entries(params).flatMap(([key, value]) =>
+    value ? [`${key}=${encodeURIComponent(value)}`] : [],
+  );
+  return pairs.length > 0 ? `?${pairs.join('&')}` : '';
+}
+
+/** `GET /api/links[?tag=&cursor=]` — Browse's whole-library / by-tag data source. */
+export async function browseLinks(
+  filter: { tag?: string | undefined; cursor?: string | undefined } = {},
+): Promise<BrowseResponse> {
+  const response = await apiFetch(`/api/links${pageQuery(filter)}`, { method: 'GET' });
   return (await response.json()) as BrowseResponse;
 }
 
-/** `GET /api/trash` — Browse's Trash scope. */
-export async function listTrash(): Promise<TrashResponse> {
-  const response = await apiFetch('/api/trash', { method: 'GET' });
+/** `GET /api/trash[?cursor=]` — Browse's Trash scope. */
+export async function listTrash(cursor?: string): Promise<TrashResponse> {
+  const response = await apiFetch(`/api/trash${pageQuery({ cursor })}`, { method: 'GET' });
   return (await response.json()) as TrashResponse;
 }
 
