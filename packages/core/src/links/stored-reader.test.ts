@@ -26,6 +26,72 @@ describeIfPg('stored Reader (Postgres)', () => {
     } = harness.mod();
     return (await db.select().from(links).where(eq(links.id, id)))[0];
   }
+  const article = 'A sentence of the whole article. '.repeat(210);
+  const teaser = 'Subscribe to read the rest of it. '.repeat(14);
+  const read = (text: string, html: string) => ({
+    status: 'reader' as const,
+    reader: { contentHtml: html, contentImages: ['https://cdn.test/new.png'] },
+    text,
+  });
+
+  it('keeps imported text that has no Reader against a teaser', async () => {
+    const {
+      core,
+      database: { db, links },
+    } = harness.mod();
+    const link = await saved('imported');
+    await db
+      .update(links)
+      .set({ extractedText: article, captureStatus: 'full' })
+      .where(eq(links.id, link.id));
+    const run = vi.fn(async () => read(teaser, '<p>teaser</p>'));
+    await core.runReaderBackfill(run);
+    expect(await raw(link.id)).toMatchObject({
+      extractedText: article,
+      contentHtml: null,
+      contentImages: null,
+      readerSource: null,
+      readerVersion: core.READER_VERSION,
+      readerCapturedAt: expect.any(Date),
+    });
+    expect(await core.runReaderBackfill(run)).toEqual({ found: 0, refreshed: 0 });
+  });
+
+  it('keeps a full Reader against an automatic teaser, but not against an explicit refresh', async () => {
+    const { core } = harness.mod();
+    const link = await saved('paywalled');
+    await core.recordReader(link.id, read(article, '<p>whole</p>'), new Date());
+    await core.recordReader(link.id, read(teaser, '<p>teaser</p>'), new Date());
+    await core.recordReader(link.id, { status: 'no_reader' }, new Date());
+    expect(await raw(link.id)).toMatchObject({
+      extractedText: article.trim(),
+      contentHtml: '<p>whole</p>',
+    });
+    await core.recordReader(link.id, read(teaser, '<p>teaser</p>'), new Date(), true);
+    expect(await raw(link.id)).toMatchObject({
+      extractedText: teaser.trim(),
+      contentHtml: '<p>teaser</p>',
+    });
+  });
+
+  it('replaces a long article with a shorter one that is still long, unless it is archived', async () => {
+    const { core } = harness.mod();
+    const link = await saved('edited');
+    const shorter = 'An edited sentence. '.repeat(150);
+    await core.recordReader(link.id, read(article, '<p>whole</p>'), new Date());
+    await core.recordReader(
+      link.id,
+      { ...read(shorter, '<p>archived</p>'), readerSource: 'archive', readerSourceAt: null },
+      new Date(),
+    );
+    expect(await raw(link.id)).toMatchObject({ contentHtml: '<p>whole</p>', readerSource: 'page' });
+    await core.recordReader(link.id, read(shorter, '<p>edited</p>'), new Date());
+    expect(await raw(link.id)).toMatchObject({
+      extractedText: shorter.trim(),
+      contentHtml: '<p>edited</p>',
+    });
+  });
+
   it('serves old extension versions and excludes them from backfill', async () => {
     const {
       core,

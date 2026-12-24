@@ -1,5 +1,5 @@
 import { db, links } from '@silo/db';
-import { and, eq, ne, or, sql } from 'drizzle-orm';
+import { type AnyColumn, and, eq, ne, or, type SQL, sql } from 'drizzle-orm';
 import { READER_VERSION, type ReaderContent, readerContentSchema } from '../capture.js';
 import { FIELD_MAX } from './enrichment.js';
 
@@ -71,7 +71,7 @@ export async function recordReader(
   const [row] = await db
     .update(links)
     .set({
-      ...readerUpdate(result, reader, fetchedAt),
+      ...readerUpdate(result, reader, fetchedAt, explicitRefresh || fromBrowser),
       ...(uploadAt ? { readerUploadAt: uploadAt } : {}),
     })
     .where(
@@ -98,37 +98,80 @@ export async function recordReader(
   };
 }
 
+/** Stored text worth keeping when an automatic read brings back much less. */
+const KEPT_TEXT_MIN = 1_000;
+/** A much shorter read under this length is taken for a teaser, not an edit. */
+const TEASER_TEXT_MAX = 2_000;
+
+/** True, per row, when an automatic result must not replace the stored text and Reader. */
+function keepsStoredText(
+  result: Exclude<ReaderExtraction, { status: 'fetch_failed' }>,
+  length: number,
+): SQL {
+  const storedLength = sql`length(coalesce(${links.extractedText}, ''))`;
+  const thinResult =
+    length < TEASER_TEXT_MAX ||
+    result.renderPending === true ||
+    (result.status === 'reader' &&
+      (result.readerSource === 'archive' || result.readerSource === 'feed'));
+  return sql`(${storedLength} >= ${KEPT_TEXT_MIN} and ${storedLength} > ${2 * length}
+    and (${thinResult} or ${links.readerAccess} is not null))`;
+}
+
+type UnlessKept = (column: AnyColumn, next: unknown) => SQL;
+
+function readerOrigin(
+  result: Extract<ReaderExtraction, { status: 'reader' }>,
+  unlessKept: UnlessKept,
+) {
+  const source = result.readerSource ?? 'page';
+  const sourceAt = source === 'archive' ? (result.readerSourceAt ?? null) : null;
+  return {
+    readerSource: unlessKept(links.readerSource, sql.param(source, links.readerSource)),
+    readerSourceAt: unlessKept(links.readerSourceAt, sql`${sourceAt}::timestamptz`),
+  };
+}
+
 function readerUpdate(
   result: Exclude<ReaderExtraction, { status: 'fetch_failed' }>,
   reader: ReaderContent | null,
   fetchedAt: Date,
+  replacesStored: boolean,
 ) {
   const text = result.text?.trim();
   const keepCurrent = sql`${links.readerVersion} = ${READER_VERSION} and ${links.contentHtml} is not null`;
+  const keepStored = replacesStored ? sql`false` : keepsStoredText(result, text?.length ?? 0);
+  const unlessKept: UnlessKept = (column, next) =>
+    sql`case when ${keepStored} then ${column} else ${next} end`;
+  const clampedText = text?.slice(0, FIELD_MAX.text).replace(/[\uD800-\uDBFF]$/, '');
   return {
-    ...(reader && result.status === 'reader'
-      ? {
-          readerSource: result.readerSource ?? 'page',
-          readerSourceAt:
-            result.readerSource === 'archive' ? (result.readerSourceAt ?? null) : null,
-        }
-      : {}),
-    contentHtml:
-      reader?.contentHtml ?? sql`case when ${keepCurrent} then ${links.contentHtml} else null end`,
-    contentImages:
-      reader?.contentImages ??
-      sql`case when ${keepCurrent} then ${links.contentImages} else null end`,
+    ...(reader && result.status === 'reader' ? readerOrigin(result, unlessKept) : {}),
+    contentHtml: unlessKept(
+      links.contentHtml,
+      reader
+        ? sql.param(reader.contentHtml, links.contentHtml)
+        : sql`case when ${keepCurrent} then ${links.contentHtml} else null end`,
+    ),
+    contentImages: unlessKept(
+      links.contentImages,
+      reader
+        ? sql.param(reader.contentImages, links.contentImages)
+        : sql`case when ${keepCurrent} then ${links.contentImages} else null end`,
+    ),
     readerVersion: READER_VERSION,
     readerCapturedAt:
       reader || result.renderPending
         ? fetchedAt
-        : sql`case when ${keepCurrent} and ${links.readerRenderPending} is not true then ${links.readerCapturedAt} else ${fetchedAt}::timestamptz end`,
+        : sql`case when ${keepCurrent} and ${links.readerRenderPending} is not true and not ${keepStored} then ${links.readerCapturedAt} else ${fetchedAt}::timestamptz end`,
     readerRenderPending: result.renderPending ?? false,
-    ...(text
+    ...(clampedText
       ? {
-          extractedText: reader
-            ? text.slice(0, FIELD_MAX.text).replace(/[\uD800-\uDBFF]$/, '')
-            : sql`case when ${keepCurrent} then ${links.extractedText} else ${text.slice(0, FIELD_MAX.text).replace(/[\uD800-\uDBFF]$/, '')} end`,
+          extractedText: unlessKept(
+            links.extractedText,
+            reader
+              ? sql`${clampedText}`
+              : sql`case when ${keepCurrent} then ${links.extractedText} else ${clampedText} end`,
+          ),
         }
       : {}),
     // Reader maintenance must not change the link's metadata edit timestamp.
