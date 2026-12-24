@@ -153,12 +153,14 @@ export function usePencil({
   const point = useRef<Point>({ index: 0, sweep: 0 });
   const guide = useRef<HTMLDivElement | null>(null);
   const fill = useRef<HTMLDivElement | null>(null);
-  const live = useRef({ enabled, saved, canSave, onSave, prefs, reduced });
-  live.current = { enabled, saved, canSave, onSave, prefs, reduced };
+  const live = useRef({ enabled, playing, saved, canSave, onSave, prefs, reduced });
+  live.current = { enabled, playing, saved, canSave, onSave, prefs, reduced };
   // The share last sent (or confirmed), and the last one the server confirmed. They differ
   // while a save is out, and a failed save puts the first back on the second so it retries.
   const lastSaved = useRef(saved ?? -1);
   const confirmed = useRef(saved ?? -1);
+  // The saved place the point already answers to, so our own save or its rollback moves nothing.
+  const followed = useRef(saved ?? -1);
   // True until the pencil has a place from a saved position or a start of its own.
   const viewportStart = useRef(true);
 
@@ -191,6 +193,7 @@ export function usePencil({
     now.onSave(share, options).then(
       () => {
         confirmed.current = share;
+        followed.current = share;
       },
       () => {
         lastSaved.current = confirmed.current;
@@ -260,20 +263,55 @@ export function usePencil({
     };
   }, [enabled, resumable, prose, frame, scroll, type, width, paint, placeResume, reveal]);
 
-  // A saved position that arrives or changes while the pencil is off moves the resume point.
+  /** Takes the server's place. True when it is one the point does not answer to yet. */
+  const takeSaved = useCallback((share: number) => {
+    // Only while no save of ours is out; an optimistic value is not the server's.
+    if (lastSaved.current !== confirmed.current) return false;
+    const changed = share !== followed.current;
+    lastSaved.current = share;
+    confirmed.current = share;
+    followed.current = share;
+    return changed;
+  }, []);
+
+  /** Where the pencil stands counts as sent, so nothing is saved until it moves. */
+  const holdPoint = useCallback(() => {
+    const { index, sweep } = point.current;
+    const share = shareAt(lines.current, prefix.current, index, sweep);
+    lastSaved.current = share;
+    confirmed.current = share;
+  }, []);
+
+  const moveToPlace = useCallback(
+    (share: number) => {
+      point.current = pointAtShare(lines.current, prefix.current, share);
+      viewportStart.current = false;
+      paint();
+      reveal();
+    },
+    [paint, reveal],
+  );
+
+  const moveResume = useCallback(
+    (share: number | null) => {
+      viewportStart.current = share === null;
+      point.current = { ...pointAtShare(lines.current, prefix.current, share ?? 0), sweep: 0 };
+      paint();
+      placeResume();
+    },
+    [paint, placeResume],
+  );
+
+  // A saved position that arrives or changes moves the point, unless the pencil is playing.
   useEffect(() => {
-    // Take the server's value only while no save of ours is out; an optimistic value is not one.
-    if (lastSaved.current === confirmed.current) {
-      lastSaved.current = saved ?? -1;
-      confirmed.current = saved ?? -1;
-    }
-    if (live.current.enabled || !lines.current.length) return;
-    const share = resumeShare(saved);
-    viewportStart.current = share === null;
-    point.current = { ...pointAtShare(lines.current, prefix.current, share ?? 0), sweep: 0 };
-    paint();
-    placeResume();
-  }, [saved, paint, placeResume]);
+    const changed = takeSaved(saved ?? -1);
+    const { enabled: on, playing: sweeping } = live.current;
+    if (!lines.current.length) return;
+    if (!on) moveResume(resumeShare(saved));
+    else if (!changed || sweeping) return;
+    else if (saved === null) holdPoint();
+    else moveToPlace(saved);
+  }, [saved, takeSaved, holdPoint, moveToPlace, moveResume]);
 
   // The style changes how the guide is drawn, which matters most while the pencil is paused.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `paint` reads the style from the ref.
