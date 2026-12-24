@@ -3011,4 +3011,14 @@ describeIfPg('links operations (integration)', () => {
       expect(windowed?.extractedTextLength).toBe(0);
     });
   });
+
+  it('stores a blank edited title as no title, open to enrichment again', async () => {
+    const link = await ops.createLink({
+      url: 'https://example.com/blank-title',
+      sourceKind: 'link',
+    });
+    await ops.editLink(link.id, { title: 'Mine' });
+    const edited = await ops.editLink(link.id, { title: '   ' });
+    expect(edited).toMatchObject({ title: null, titleSource: 'page' });
+  });
 });

@@ -1424,9 +1424,10 @@ export async function editLink(id: string, input: EditLinkInput): Promise<Link |
   await assertLibraryWrite(id);
   const patch: Partial<Pick<Link, 'title' | 'titleSource' | 'description' | 'notes'>> = {};
   if (input.title !== undefined) {
-    patch.title = input.title;
-    // An edited title is the owner's: enrichment (page or AI) never replaces it.
-    patch.titleSource = 'user';
+    const title = input.title.trim() ? input.title : null;
+    patch.title = title;
+    // An edited title is the owner's, so enrichment never replaces it. A blank one is no title.
+    patch.titleSource = title === null ? 'page' : 'user';
   }
   if (input.description !== undefined) patch.description = input.description;
   if (input.notes !== undefined) patch.notes = input.notes;
