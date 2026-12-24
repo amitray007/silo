@@ -85,6 +85,8 @@ export function useOriginal(link: LinkJson | undefined, active: boolean) {
     retry: false,
     staleTime: 0,
     gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
   const preparing =
     hint.isFetching || refresh.isPending || (mode === 'view' && viewCheck.isFetching);

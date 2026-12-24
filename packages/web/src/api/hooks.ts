@@ -1697,6 +1697,9 @@ export function useFrameHint(id: string, enabled: boolean) {
     enabled,
     retry: false,
     staleTime: 0,
+    // A recheck the site refuses would replace a working page with an error card.
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
 }
 
