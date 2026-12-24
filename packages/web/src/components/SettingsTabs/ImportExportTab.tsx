@@ -1,31 +1,23 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState } from 'react';
-import { ApiError, apiPost, apiUrl } from '../../api/client';
+import { ApiError, apiUrl } from '../../api/client';
+import {
+  type ImportOutcome,
+  type ImportResult,
+  importLibrary,
+  refreshAfterImport,
+} from '../../api/importLibrary';
 import { layoutMedia, useMediaQuery } from '../../lib/breakpoints';
 import { rowDesc, rowLabel, settingsRow, settingsRowDivided } from './rowStyles';
 import { SettingsSelect } from './SettingsSelect';
 
 type ExportFormat = 'json' | 'yaml' | 'csv';
 
-/**
- * Web's own mirror of `@silo/core`'s `ImportResult` (`packages/core/src/links/import.ts`)
- * — NOT imported from `@silo/core` (the bundling rule, `docs/rules/web-react.md`:
- * core's barrel value-imports `@silo/db` -> `pg` at module top level). `version`
- * is always `1` server-side but kept as `number` here since the wire contract
- * (JSON) doesn't carry the literal-type narrowing.
- */
-type ImportResult = {
-  version: number;
-  total: number;
-  created: number;
-  merged: number;
-  skipped: { index: number; url?: string; reason: string }[];
-};
-
-/** The Import row's outcome — `null` before any file has been picked. Mirrors the three cases the route/client contract distinguishes: a parse-side rejection (bad JSON, never reached the server), a typed API failure (401/400/other), or a successful `ImportResult`. */
+/** The Import row's state; `null` before any file has been picked. */
 type ImportState =
-  | { kind: 'parse-error'; message: string }
-  | { kind: 'api-error'; message: string }
-  | { kind: 'result'; result: ImportResult }
+  | { kind: 'parse-error' }
+  | { kind: 'progress'; done: number; linkCount: number }
+  | ({ kind: 'done' } & ImportOutcome)
   | null;
 
 const EXPORT_FORMAT_OPTIONS = [
@@ -155,72 +147,86 @@ function downloadExport(format: ExportFormat): void {
   document.body.removeChild(anchor);
 }
 
-/**
- * Renders an `ImportState` as a calm, `rowDesc`-styled line under the Import
- * row — success summary, or one of the three error messages (parse/401/other).
- * `skipped` reasons (when present) are tucked into a `<details>` rather than
- * inlined, so a large skip list doesn't blow out the row's rhythm.
- */
-function ImportStatusLine({ state }: { state: ImportState }) {
-  if (state === null) return null;
+function failureMessage(failure: unknown): string {
+  if (failure instanceof ApiError && failure.status > 0 && failure.message) return failure.message;
+  return 'Import failed — try again.';
+}
 
-  if (state.kind === 'parse-error' || state.kind === 'api-error') {
-    return (
-      <p style={{ ...rowDesc, marginTop: 6 }} role="alert">
-        {state.message}
-      </p>
-    );
-  }
-
-  const { result } = state;
+/** A count that expands to one line per item. */
+function SkippedList({ label, lines }: { label: string; lines: string[] }) {
+  if (lines.length === 0) return null;
   return (
-    <div style={{ ...rowDesc, marginTop: 6 }}>
+    <>
+      {' · '}
+      <details style={{ display: 'inline' }}>
+        <summary style={{ display: 'inline', cursor: 'pointer' }} title={lines.join('\n')}>
+          {label}
+        </summary>
+        <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+          {lines.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      </details>
+    </>
+  );
+}
+
+function skipLine({ index, url, reason }: { index: number; url?: string; reason: string }): string {
+  return `#${index}${url ? ` ${url}` : ''} — ${reason}`;
+}
+
+function ImportSummary({ result }: { result: ImportResult }) {
+  const issues = result.highlightIssues ?? [];
+  const lostHighlights = issues.reduce((sum, issue) => sum + issue.skipped, 0);
+  return (
+    <div>
       Imported {result.total} — {result.created} new, {result.merged} merged
-      {result.skipped.length > 0 && (
-        <>
-          {' · '}
-          <details style={{ display: 'inline' }}>
-            <summary
-              style={{ display: 'inline', cursor: 'pointer' }}
-              title={result.skipped
-                .map((s) => `#${s.index}${s.url ? ` ${s.url}` : ''}: ${s.reason}`)
-                .join('\n')}
-            >
-              {result.skipped.length} skipped
-            </summary>
-            <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
-              {result.skipped.map((s) => (
-                <li key={s.index}>
-                  #{s.index}
-                  {s.url ? ` ${s.url}` : ''} — {s.reason}
-                </li>
-              ))}
-            </ul>
-          </details>
-        </>
+      <SkippedList
+        label={`${result.skipped.length} skipped`}
+        lines={result.skipped.map(skipLine)}
+      />
+      <SkippedList
+        label={`${lostHighlights} ${lostHighlights === 1 ? 'highlight' : 'highlights'} skipped`}
+        lines={issues.map(skipLine)}
+      />
+    </div>
+  );
+}
+
+/** Progress and outcome under the Import row. The status region stays mounted so it is announced. */
+function ImportStatusLine({ state }: { state: ImportState }) {
+  const done = state?.kind === 'done' ? state : null;
+  const failed = done?.failure !== undefined;
+  return (
+    <div style={{ ...rowDesc, fontVariantNumeric: 'tabular-nums' }}>
+      {state?.kind === 'parse-error' && <p role="alert">That file isn't valid JSON.</p>}
+      {failed && <p role="alert">{failureMessage(done?.failure)}</p>}
+      {failed && done && done.linkCount > 0 && (
+        <p>
+          Stopped after {done.result.total.toLocaleString()} of {done.linkCount.toLocaleString()}{' '}
+          links. Running the same file again is safe.
+        </p>
       )}
+      <div role="status">
+        {state?.kind === 'progress' &&
+          `Importing ${state.done.toLocaleString()} of ${state.linkCount.toLocaleString()}…`}
+        {done && (!failed || done.result.total > 0) && <ImportSummary result={done.result} />}
+      </div>
     </div>
   );
 }
 
 /**
- * Settings → Import + Export (v3's `tabImport`): both halves are now LIVE.
- * Export (plan 027, Unit 4) is a format picker (JSON/YAML/CSV, JSON default)
- * plus a Download button hitting `GET /api/export?format=<selected>`
- * (`packages/core/src/links/export.ts` → `packages/api/src/routes/export.ts`).
- * Import (plan 028, Unit 3) picks a local silo-export JSON file, parses it
- * client-side, and POSTs it to `POST /api/import` (`packages/api/src/routes/import.ts`)
- * via the shared `apiPost` client. That route is token-gated the same way
- * ingest is — until the web-auth slice gives the client a bearer token, a real
- * POST here 401s; that's surfaced as an honest inline message rather than
- * hidden behind a disabled control, since the flow itself (pick → parse →
- * POST → summarize) is fully built and curl-testable today.
+ * Settings → Import + Export. Export downloads `GET /api/export` in the picked format. Import
+ * parses a silo JSON export here and posts it to `/api/import` in batches (`importLibrary`).
  */
 export function ImportExportTab() {
   const phone = useMediaQuery(layoutMedia.phone);
   const [format, setFormat] = useState<ExportFormat>('json');
   const [importState, setImportState] = useState<ImportState>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const queryClient = useQueryClient();
 
   async function handleFileSelected(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -235,31 +241,15 @@ export function ImportExportTab() {
       const text = await file.text();
       parsed = JSON.parse(text);
     } catch {
-      setImportState({ kind: 'parse-error', message: "That file isn't valid JSON." });
+      setImportState({ kind: 'parse-error' });
       return;
     }
 
-    try {
-      const result = await apiPost<ImportResult>('/api/import', parsed);
-      setImportState({ kind: 'result', result });
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 401) {
-        setImportState({
-          kind: 'api-error',
-          message:
-            "Import needs a server token (it accepts source data, so it's gated like ingest). The auth setup will wire this up.",
-        });
-        return;
-      }
-      if (error instanceof ApiError && error.status === 400) {
-        setImportState({
-          kind: 'api-error',
-          message: error.message || "That file isn't a valid silo export.",
-        });
-        return;
-      }
-      setImportState({ kind: 'api-error', message: 'Import failed — try again.' });
-    }
+    const outcome = await importLibrary(parsed, (done, linkCount) =>
+      setImportState({ kind: 'progress', done, linkCount }),
+    );
+    setImportState({ kind: 'done', ...outcome });
+    refreshAfterImport(queryClient);
   }
 
   return (
@@ -280,6 +270,7 @@ export function ImportExportTab() {
         <button
           type="button"
           className="silo-settings-btn"
+          disabled={importState?.kind === 'progress'}
           onClick={() => fileInputRef.current?.click()}
         >
           Choose file…
@@ -288,7 +279,10 @@ export function ImportExportTab() {
       <div style={settingsRow}>
         <div style={{ flex: 1 }}>
           <div style={rowLabel}>Export</div>
-          <div style={rowDesc}>Your whole library</div>
+          <div style={rowDesc}>
+            Links, tags, notes, highlights and reading positions. Not feeds, chats, settings, Trash
+            or saved pages.
+          </div>
         </div>
         <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           {phone ? (
