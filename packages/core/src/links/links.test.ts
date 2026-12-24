@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { postgresReachable } from '@silo/db/test-support/disposable-database';
 import { sql } from 'drizzle-orm';
 import type { drizzle } from 'drizzle-orm/node-postgres';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { Client } from 'pg';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { setupPgHarness } from '../test-support/pg-harness.js';
 import type * as LinksOps from './links.js';
 
@@ -3002,5 +3003,49 @@ describeIfPg('links operations (integration)', () => {
     await rawDb.execute(sql`update links set url = 'example.com/repair' where id = ${link.id}`);
     const merged = await ops.createLink({ url: 'example.com/repair', sourceKind: 'link' });
     expect(merged).toMatchObject({ id: link.id, url: 'https://example.com/repair' });
+  });
+
+  /** Runs `write` while another connection holds an uncommitted edit of the row, then commits it. */
+  async function editDuring(id: string, write: () => Promise<unknown>): Promise<void> {
+    const editor = new Client({ connectionString: harness.databaseUrl() });
+    await editor.connect();
+    try {
+      await editor.query('begin');
+      await editor.query("update links set notes = 'edited meanwhile' where id = $1", [id]);
+      const pending = write();
+      await vi.waitFor(async () => {
+        const waiting = await rawDb.execute(
+          sql`select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
+        );
+        expect(waiting.rows).not.toHaveLength(0);
+      });
+      await editor.query('commit');
+      await pending;
+    } finally {
+      await editor.end();
+    }
+  }
+
+  it('keeps an edit that commits while a re-save waits for the row', async () => {
+    const url = 'https://example.com/held-resave';
+    const { id } = await ops.createLink({ url, sourceKind: 'link' });
+
+    await editDuring(id, () => ops.createLink({ url, sourceKind: 'link' }));
+
+    expect((await ops.getById(id))?.notes).toBe('edited meanwhile');
+  });
+
+  it('keeps an edit that commits while a restore waits to merge into the live row', async () => {
+    const url = 'https://example.com/held-restore';
+    const trashed = await ops.createLink({ url, sourceKind: 'link' });
+    await ops.softDelete(trashed.id);
+    const live = await rawDb.execute<{ id: string }>(
+      sql`insert into links (url, canonical_url, source_kind) values (${url}, ${url}, 'link') returning id`,
+    );
+    const liveId = live.rows[0]?.id ?? '';
+
+    await editDuring(liveId, () => ops.restore(trashed.id));
+
+    expect((await ops.getById(liveId))?.notes).toBe('edited meanwhile');
   });
 });

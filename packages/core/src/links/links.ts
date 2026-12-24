@@ -301,16 +301,26 @@ async function mergeIntoExisting(
  * merges") rather than leaving a hidden stale duplicate and losing the
  * original's notes/tags.
  */
-async function findExistingForDedup(exec: Executor, url: string): Promise<Link | null> {
+async function findExistingForDedup(url: string): Promise<Link | null> {
+  const [row] = (await dedupQuery(db, url)) ?? [];
+  return row ?? null;
+}
+
+/** Holds the row until commit, so the merge cannot overwrite a concurrent edit. */
+async function lockExistingForDedup(tx: Tx, url: string): Promise<Link | null> {
+  const [row] = (await dedupQuery(tx, url)?.for('update')) ?? [];
+  return row ?? null;
+}
+
+function dedupQuery(exec: Executor, url: string) {
   const { canonical, ok } = canonicalize(url);
   if (!ok) return null;
-  const [row] = await exec
+  return exec
     .select()
     .from(links)
     .where(and(eq(links.canonicalUrl, canonical), sql`${links.feedId} is null`))
     .orderBy(sql`${links.deletedAt} is null desc`)
     .limit(1);
-  return row ?? null;
 }
 
 /**
@@ -330,7 +340,7 @@ async function findExistingForDedup(exec: Executor, url: string): Promise<Link |
  * sole source of truth for what actually got written.
  */
 export async function willDedupCapture(url: string): Promise<boolean> {
-  const existing = await findExistingForDedup(db, url);
+  const existing = await findExistingForDedup(url);
   return existing !== null;
 }
 
@@ -425,7 +435,7 @@ export async function createLink(request: CreateLinkInput): Promise<Link> {
 
   try {
     return await db.transaction(async (tx) => {
-      const existing = await findExistingForDedup(tx, input.url);
+      const existing = await lockExistingForDedup(tx, input.url);
       if (existing) {
         const merged = await mergeIntoExisting(tx, existing, input, sourceData, sourceKind, true);
         await enqueueEnrichment(tx, merged.id, {
@@ -475,7 +485,7 @@ export async function createLink(request: CreateLinkInput): Promise<Link> {
       throw error;
     }
     return db.transaction(async (tx) => {
-      const existing = await findExistingForDedup(tx, input.url);
+      const existing = await lockExistingForDedup(tx, input.url);
       if (!existing) {
         throw error;
       }
@@ -1593,7 +1603,8 @@ export async function restore(id: string): Promise<RestoreResult> {
           .select()
           .from(links)
           .where(whereLibrary(eq(links.canonicalUrl, trashedRow.canonicalUrl)))
-          .limit(1);
+          .limit(1)
+          .for('update');
         // Collider was trashed by a concurrent op before we looked it up — the
         // slot is now free; fall out to retry the plain restore.
         if (!liveCollision) return null;

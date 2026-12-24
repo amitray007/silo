@@ -174,9 +174,8 @@ async function runSingleCapture(input: CaptureLinkSingleInput): Promise<CallTool
   // Decision 1 (plan 004): the URL guard is edge validation, not business
   // logic — captureUrl() is the single trust boundary (see
   // canonicalize.ts's doc comment on javascript:/data:/file:/over-length
-  // rejection). A `!ok` url is REJECTED here rather than handed to
-  // `core.createLink` (which would still store it, un-deduped, with an
-  // `#unsafe-<uuid>` canonical suffix) — nothing is saved.
+  // rejection). A rejected url gets this tool error instead of the
+  // `InvalidUrlError` that `core.createLink` throws for it.
   if (!captureUrl(url)) {
     return {
       isError: true,
