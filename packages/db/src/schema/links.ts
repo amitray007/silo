@@ -139,79 +139,26 @@ export const links = pgTable(
 
     notes: text('notes'),
 
-    // Generated, read-only full-text column — Postgres keeps it in sync on
-    // every insert/update of title/description/extracted_text/notes/
-    // canonical_url. MUST use the explicit 'english' config: the single-arg
-    // to_tsvector(text) form is not immutable and Postgres rejects it in a
-    // generated column. coalesce(...) on every input column so one NULL
-    // doesn't null the whole vector.
+    // Generated, read-only full-text column. `silo_search_vector` is a SQL
+    // function that lives in the migrations (drizzle-kit does not manage it);
+    // changing what it returns does not rewrite stored rows by itself. It
+    // weights title A, description B, extracted text and canonical_url C, and
+    // notes D, always with the explicit 'english' config.
     //
-    // `notes` (H2, plan 006) is weight D — the lowest — since it's a personal
-    // annotation, below even the extracted body text. It CAN live in this
-    // generated column because `notes` is a column of this same `links` row;
-    // `tags` cannot follow the same path — a generated column can only
-    // reference columns of its own row, and tags are a separate m2m table
-    // (`link_tags`/`tags`) reached by a join. Tag-name matching is therefore
-    // done at query time in `core`'s `search()`, not here — see that
-    // function's doc comment for the query-time approach and its tradeoffs.
+    // Tags are not here: a generated column can only read its own row, so
+    // core's `search()` matches tag names at query time.
     //
-    // `canonical_url` (search-url method) is ALSO indexed at weight C —
-    // the same tier as `extracted_text`, a real but secondary signal, below
-    // title (A) and description (B). Only `canonical_url` is indexed, never
-    // the raw `url`: `canonical_url` is NOT NULL (never null, always falls
-    // back to the raw url on canonicalization failure — see the column's own
-    // comment) and dedup-normalized, so indexing it alone avoids
-    // double-indexing near-identical raw+canonical strings.
+    // Only `canonical_url` is indexed, never the raw `url`. It is cut at the
+    // first `#`, which also keeps the `#unsafe-<uuid>` marker of older rows out
+    // of search, and punctuation becomes spaces so that each domain and path
+    // segment is its own word (`[:alnum:]` keeps non-ASCII words whole).
     //
-    // Before tokenizing, the URL is passed through `split_part(..., '#', 1)`
-    // to drop everything from the first `#` onward. This strips ordinary URL
-    // fragments AND — critically — the internal `#unsafe-<uuid>` dedup
-    // marker that older rows with an unparseable URL carry. Without
-    // this, that marker's `unsafe` stem and UUID hex chunks would become
-    // real, searchable lexemes — `search('unsafe')` would match every
-    // unsafe-flagged link, which is an internal implementation detail
-    // leaking into user-facing search, not a real signal.
-    //
-    // The `english` tsvector config treats a whole URL as one opaque
-    // host/path token, so typing part of a domain or path (e.g. `github`)
-    // would never match — we pre-split it by replacing every run of
-    // non-alphanumeric characters with a space via
-    // `regexp_replace(..., '[^[:alnum:]]+', ' ', 'g')` BEFORE handing it to
-    // to_tsvector, so each domain/path segment becomes its own lexeme. This
-    // uses Postgres's POSIX unicode-aware `[:alnum:]` character class (NOT
-    // the ASCII-only `a-zA-Z0-9`), so non-ASCII/IDN domains and paths (e.g.
-    // `bücher`, CJK path segments) are split and tokenized correctly instead
-    // of being shattered mid-word or left unsearchable. ASCII behavior is
-    // unchanged: plain ASCII words still split exactly the same way.
-    // Consequence accepted: digit-joined segments are NOT sub-split by this
-    // regex, so a path segment like `amitray007` stays one token — searching
-    // `amitray` alone will NOT match a stored `amitray007` (only the exact
-    // joined token, or a longer prefix via websearch's own tokenizing, would).
-    // This is a deliberate, documented tradeoff, not a bug.
-    //
-    // Each coalesce'd input is also wrapped in `left(..., N)` — a HARD Postgres
-    // limit, not a style choice: a single tsvector's serialized form must stay
-    // under 1,048,576 bytes, and exceeding it is an ERROR ("string is too long
-    // for tsvector") on INSERT/UPDATE, not a truncation. The enrichment clamp
-    // (see `@silo/core`'s `enrichment.ts`) allows `extracted_text` up to
-    // 5,000,000 chars — dense/high-lexeme text (code, base64, non-English,
-    // unique tokens) around 1MB+ of source can push the generated vector past
-    // the limit, which throws inside `recordEnrichment`'s UPDATE, dead-letters
-    // the enrich-link job, and stranded the link at `capture_status
-    // ='enriching'` — the SAME failure class the clamp fix closed, reintroduced
-    // one layer down at the DB. The `left()` bounds below cap only the FTS
-    // INPUT per field, never the stored value — `extracted_text` itself stays
-    // unbounded for display/MCP. `canonical_url` is clamped to 4,000 bytes —
-    // URLs are short, so this is ample headroom, not a realistic truncation
-    // path. Worst case ~830K chars of source text across the title/
-    // description/extracted_text/notes fields plus ~4K of URL keeps the
-    // serialized tsvector comfortably under the 1,048,575-byte ceiling even
-    // for pathological all-unique-tokens input; typical prose is far smaller,
-    // and nobody searches for a term that appears only past ~½MB into one
-    // document.
+    // A tsvector must stay under 1 MB or the write fails, and how many bytes a
+    // text produces depends on its script and vocabulary. The function indexes
+    // the full per-field limits, and halves them only for a row that overflows.
     searchVector: tsvector('search_vector').generatedAlwaysAs(
       (): SQL =>
-        sql`setweight(to_tsvector('english', left(coalesce(${links.title}, ''), 30000)), 'A') || setweight(to_tsvector('english', left(coalesce(${links.description}, ''), 100000)), 'B') || setweight(to_tsvector('english', left(coalesce(${links.extractedText}, ''), 600000)), 'C') || setweight(to_tsvector('english', regexp_replace(left(split_part(coalesce(${links.canonicalUrl}, ''), '#', 1), 4000), '[^[:alnum:]]+', ' ', 'g')), 'C') || setweight(to_tsvector('english', left(coalesce(${links.notes}, ''), 100000)), 'D')`,
+        sql`silo_search_vector(${links.title}, ${links.description}, ${links.extractedText}, ${links.canonicalUrl}, ${links.notes})`,
     ),
 
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
