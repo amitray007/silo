@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canonicalize } from './canonicalize.js';
+import { canonicalize, captureUrl } from './canonicalize.js';
 
 describe('canonicalize', () => {
   describe('happy path — tracking params', () => {
@@ -168,6 +168,23 @@ describe('canonicalize', () => {
       const result = canonicalize('https://example.com:8443/page');
       expect(result.ok).toBe(true);
       expect(result.canonical).toBe('https://example.com:8443/page');
+    });
+
+    it.each([
+      ['example.com:8080/a', 'https://example.com:8080/a'],
+      ['localhost:3000', 'https://localhost:3000'],
+      ['LOCALHOST:3000?q=1', 'https://LOCALHOST:3000?q=1'],
+      ['mailto:1234', null],
+      ['.x:80', null],
+      ['http://nas:80/a', 'http://nas:80/a'],
+    ])('reads %s as %s', (typed, stored) => {
+      expect(captureUrl(typed)).toBe(stored);
+    });
+
+    it('reads a long run of dots in linear time', () => {
+      const started = performance.now();
+      expect(captureUrl('".'.repeat(100_000))).toBeNull();
+      expect(performance.now() - started).toBeLessThan(1000);
     });
 
     it('strips the default https port (443)', () => {

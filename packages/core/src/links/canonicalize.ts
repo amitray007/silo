@@ -61,12 +61,18 @@ const MAX_URL_LENGTH = 8192;
 const ROUTE_FRAGMENT = /^#[/!]/;
 
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+const NAME_WITH_PORT = /^([^/?#:]+):\d+(?=$|[/?#])/;
+
 /** `example.com:8080` and `localhost:3000` also look like a scheme. */
-const HOST_WITH_PORT = /^([^/?#:]+\.[^/?#:]+|localhost):\d+(?=$|[/?#])/i;
+function isHostWithPort(url: string): boolean {
+  const name = NAME_WITH_PORT.exec(url)?.[1];
+  if (name === undefined) return false;
+  return name.toLowerCase() === 'localhost' || name.slice(1, -1).includes('.');
+}
 
 function withProtocol(url: string): string {
   if (url.startsWith('//')) return `https:${url}`;
-  return SCHEME.test(url) && !HOST_WITH_PORT.test(url) ? url : `https://${url}`;
+  return SCHEME.test(url) && !isHostWithPort(url) ? url : `https://${url}`;
 }
 
 export class InvalidUrlError extends Error {
