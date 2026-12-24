@@ -571,7 +571,7 @@ async function sendPatch(ctx: EditContext, root: string, queue: EditQueue, sent:
 function undoEdit(ctx: EditContext, root: string, queue: EditQueue, patch: HighlightPatch): void {
   const back = queue.confirmed;
   if (back) ctx.patchRow(root, (row) => ({ ...row, color: back.color, note: back.note }));
-  ctx.setDraft(ctx.resolveId(root), patch.note);
+  if (patch.note !== undefined) ctx.setDraft(ctx.resolveId(root), patch.note);
 }
 
 /** Send an edit and whatever newer edits queue behind it. */

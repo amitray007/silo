@@ -143,6 +143,7 @@ it('keeps a refused note on the row and sends it again on retry', async () => {
     vi
       .fn()
       .mockImplementationOnce(async () => reply({ error: 'x', message: 'no' }, 500))
+      .mockImplementationOnce(async () => reply({ error: 'x', message: 'no' }, 500))
       .mockImplementation(async () => reply({ highlight: server({ note: 'new' }) })),
   );
   const { result } = renderHook(() => useHighlightWrites('a', cached()), { wrapper });
@@ -150,6 +151,10 @@ it('keeps a refused note on the row and sends it again on retry', async () => {
     withPendingHighlights(cached(), result.current.pending, result.current.drafts)[0]?.note;
   await act(async () => {
     await result.current.edit('real-1', { note: 'new' }).catch(() => {});
+  });
+  expect(shown()).toBe('new');
+  await act(async () => {
+    await result.current.edit('real-1', { color: 'pink' }).catch(() => {});
   });
   expect(shown()).toBe('new');
   expect(result.current.unsaved).toBe('note');
