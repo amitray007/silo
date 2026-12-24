@@ -35,7 +35,7 @@ export function EditModal({
   const noteRef = useRef<HTMLTextAreaElement>(null);
   const tags = useLinkTags(link);
   const edit = useEditLink(link.id);
-  const trash = useTrashLink();
+  const trash = useTrashLink({ ownError: true });
   const domain = deriveDomain(link.url);
   const busy = edit.isPending || trash.isPending;
   useEffect(() => {

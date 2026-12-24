@@ -16,6 +16,7 @@ import {
 import { kokoroDtype } from '../components/reader/listen/engines/files';
 import { fetchTtsManifest } from '../components/reader/listen/engines/manifest';
 import type { HighlightColor } from '../lib/highlights';
+import { raiseNotice } from '../lib/notices';
 import type { ReaderSettings } from '../lib/readerPrefs';
 import { advanceReaderPrefsVersion, readerPrefsVersion } from '../lib/readerPrefsVersion';
 import type { DeepPartial } from '../lib/readerSync';
@@ -28,7 +29,7 @@ import {
   restoreTitleReveal,
   transferTitleReveal,
 } from '../lib/titleReveals';
-import { deriveTitleFromUrl } from '../lib/url';
+import { deriveDomain, deriveTitleFromUrl } from '../lib/url';
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from './client';
 import { type SettingsUpdate, settingsQueryKey, settingsWriteQueue } from './settingsWrites';
 import type {
@@ -1086,7 +1087,7 @@ function removeOptimisticLink(
  *   instead of creating a new one) reconciles every placeholder away,
  *   regardless of outcome.
  */
-export function useCaptureLink() {
+export function useCaptureLink({ notifyFailure = false } = {}) {
   const queryClient = useQueryClient();
 
   return useMutation({
@@ -1113,7 +1114,8 @@ export function useCaptureLink() {
         !mountedTitleBaselines().has(link.id),
       );
     },
-    onError: (_error, _input, context) => {
+    onError: (_error, input, context) => {
+      if (notifyFailure) raiseNotice(`Couldn't save ${deriveDomain(input.url)}. Try again.`);
       if (context?.optimisticLinkId) {
         clearTitleReveal(context.optimisticLinkId);
         removeOptimisticLink(queryClient, context.optimisticLinkId);
@@ -1206,7 +1208,8 @@ export function useEditLink(id: string) {
  * options on re-render, so an id captured by the hook would retarget
  * `onMutate`/`onError` at a newly selected link mid-flight.
  */
-export function useTrashLink() {
+/** `ownError` is for a caller that shows the failure itself. */
+export function useTrashLink({ ownError = false } = {}) {
   const queryClient = useQueryClient();
 
   return useMutation({
@@ -1221,6 +1224,7 @@ export function useTrashLink() {
       return { removedLink };
     },
     onError: (_error, _vars, context) => {
+      if (!ownError) raiseNotice("Couldn't move this link to trash. Try again.");
       if (context?.removedLink) insertOptimisticLink(queryClient, context.removedLink);
     },
     // A link moving to trash drops the live count AND every tag it carried
@@ -1390,7 +1394,7 @@ function invalidateTrashQueries(queryClient: ReturnType<typeof useQueryClient>):
  * the trash list losing it. On failure the row is re-inserted (by id, not a
  * whole-cache snapshot — same rationale as `useTrashLink`'s doc comment).
  */
-export function useRestoreLink() {
+export function useRestoreLink({ ownError = false } = {}) {
   const queryClient = useQueryClient();
 
   return useMutation({
@@ -1401,6 +1405,7 @@ export function useRestoreLink() {
       return { removedLink };
     },
     onError: (_error, _vars, context) => {
+      if (!ownError) raiseNotice("Couldn't restore this link. Try again.");
       if (context?.removedLink) insertIntoTrashCache(queryClient, context.removedLink);
     },
     onSettled: () => {
@@ -1418,7 +1423,7 @@ export function useRestoreLink() {
  * dialog. Optimistically removes the row from the trash cache; on failure
  * it's re-inserted (the delete never actually happened server-side).
  */
-export function useDeleteNow() {
+export function useDeleteNow({ ownError = false } = {}) {
   const queryClient = useQueryClient();
 
   return useMutation({
@@ -1429,6 +1434,7 @@ export function useDeleteNow() {
       return { removedLink };
     },
     onError: (_error, _vars, context) => {
+      if (!ownError) raiseNotice("Couldn't delete this link. Try again.");
       if (context?.removedLink) insertIntoTrashCache(queryClient, context.removedLink);
     },
     onSettled: () => invalidateTrashQueries(queryClient),
@@ -1448,6 +1454,7 @@ export function useEmptyTrash() {
 
   return useMutation({
     mutationFn: () => apiDelete<EmptyTrashResponse>('/api/trash'),
+    onError: () => raiseNotice("Couldn't empty the trash. Try again."),
     onSettled: () => invalidateTrashQueries(queryClient),
   });
 }

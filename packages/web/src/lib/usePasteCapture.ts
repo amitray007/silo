@@ -77,7 +77,7 @@ export function isTextEntryElement(target: EventTarget | null): boolean {
  * "owning" component for it to live inside.
  */
 export function usePasteCapture(currentTag?: string): void {
-  const captureLink = useCaptureLink();
+  const captureLink = useCaptureLink({ notifyFailure: true });
 
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {

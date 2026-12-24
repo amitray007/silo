@@ -1617,3 +1617,27 @@ it('refreshes stale recents on each open without refetching 25 cached pages', as
   client.clear();
   vi.unstubAllGlobals();
 });
+
+describe('CommandPalette search failure', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('says the search failed, not that nothing matched, and retries', async () => {
+    mockFetchByPath({ '/api/tags': { tags: [] }, '/api/links?': { links: [] } });
+    await renderPalette();
+    fireEvent.keyDown(document, { key: 'k', metaKey: true });
+    fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'react' } });
+
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    expect(screen.getByText('Search failed')).toBeDefined();
+    expect(screen.queryByText('No results')).toBeNull();
+
+    mockFetchByPath({ '/api/tags': { tags: [] }, '/api/links/search': { results: [] } });
+    fireEvent.click(retry);
+    await screen.findByText('No results');
+  });
+});

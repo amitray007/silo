@@ -10,6 +10,7 @@ import { CommandPalette } from './CommandPalette';
 import { EditModal } from './EditModal';
 import { HoverPreviewProvider } from './HoverPreviewContext';
 import { MobileBar } from './MobileBar';
+import { NoticeHost } from './NoticeHost';
 import { ReaderSettingsSync } from './ReaderSettingsSync';
 import { RowMenuProvider, useRowMenu } from './RowMenuContext';
 import { ReaderIcon } from './reader/ReaderIcon';
@@ -310,6 +311,7 @@ export function AppFrame() {
                   </main>
                   <RowMenuLayer palette={commandPalette} drawerOpen={drawerOpen} />
                 </div>
+                <NoticeHost />
                 <CommandPalette palette={commandPalette} />
                 <SettingsLayer palette={commandPalette} closeDrawer={closeDrawer} />
               </div>

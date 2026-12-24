@@ -30,6 +30,7 @@ import { useEscapeLayer } from '../lib/useEscapeLayer';
 import { type PaletteScope, usePaletteScope } from '../lib/usePaletteScope';
 import { Chip } from './Chip';
 import { useHoverPreview } from './HoverPreviewContext';
+import { InlineRetry } from './InlineRetry';
 import { trapDialogTab } from './ModalShell';
 import { SearchSpinner } from './SearchSpinner';
 import { StickerSlot } from './stickers/StickerSlot';
@@ -335,6 +336,12 @@ function useMatchingFeeds(enabled: boolean, query: string): CommandPaletteResult
     .map((feed) => ({ kind: 'feed', feed }));
 }
 
+/** A retry for whichever of the palette's searches has failed. */
+function retryOf(...searches: ({ isError: boolean; refetch: () => unknown } | undefined)[]) {
+  const failed = searches.find((search) => search?.isError);
+  return failed ? () => void failed.refetch() : undefined;
+}
+
 function useFeedPaletteResults(scope: PaletteScope, query: string) {
   const id = scope.kind === 'feed' ? scope.feedId : '';
   const search = useSearchFeedPosts(id, query);
@@ -352,6 +359,7 @@ function useFeedPaletteResults(scope: PaletteScope, query: string) {
     showTagSuggestions: false,
     isFullyEmpty: !hasText,
     isSearching: hasText && search.isPending && search.isFetching,
+    retrySearch: retryOf(hasText ? search : undefined),
   };
 }
 
@@ -421,6 +429,7 @@ function useLibraryPaletteResults(
   showTagSuggestions: boolean;
   isFullyEmpty: boolean;
   isSearching: boolean;
+  retrySearch: (() => void) | undefined;
 } {
   const hasLibraryScope = ['library', 'tag'].includes(scope.kind);
   const { data: tagsData } = useTags();
@@ -483,7 +492,8 @@ function useLibraryPaletteResults(
     queries: [searchQuery, tagOnlyQuery, trashSearchQuery],
     count: linkResults.length,
   });
-  return { results, more, showTagSuggestions, isFullyEmpty, isSearching };
+  const retrySearch = retryOf(searchQuery, tagOnlyQuery, trashSearchQuery);
+  return { results, more, showTagSuggestions, isFullyEmpty, isSearching, retrySearch };
 }
 
 /**
@@ -863,12 +873,8 @@ function CommandPaletteInner({ palette }: { palette: ReturnType<typeof useComman
   const scope = usePaletteScope();
   const navigate = useNavigate();
   const feed = useFeed(scope.kind === 'feed' ? scope.feedId : '');
-  const { results, more, showTagSuggestions, isFullyEmpty, isSearching } = usePaletteResults(
-    parsed,
-    parsedDebounced,
-    scope,
-    palette.debouncedQ,
-  );
+  const { results, more, showTagSuggestions, isFullyEmpty, isSearching, retrySearch } =
+    usePaletteResults(parsed, parsedDebounced, scope, palette.debouncedQ);
   const panelRef = useRef<HTMLDivElement>(null);
   const phone = useMediaQuery(layoutMedia.phone);
   useOverlayHistory(phone, closePalette);
@@ -1016,24 +1022,28 @@ function CommandPaletteInner({ palette }: { palette: ReturnType<typeof useComman
             </button>
           </div>
 
+          {retrySearch && <InlineRetry message="Search failed" onRetry={retrySearch} />}
+
           <Command.List label={showTagSuggestions ? 'Matching tags' : 'Matching links'}>
-            <Command.Empty>
-              <div
-                style={{
-                  padding: 'var(--s6) var(--s4)',
-                  textAlign: 'center',
-                  fontSize: 'var(--text-base)',
-                  color: 'var(--fnt)',
-                }}
-              >
-                {!isFullyEmpty && !showTagSuggestions && (
-                  <div style={{ display: 'flex', justifyContent: 'center' }}>
-                    <StickerSlot name="search" size={72} />
-                  </div>
-                )}
-                {paletteEmptyText(scope, isFullyEmpty, showTagSuggestions)}
-              </div>
-            </Command.Empty>
+            {!retrySearch && (
+              <Command.Empty>
+                <div
+                  style={{
+                    padding: 'var(--s6) var(--s4)',
+                    textAlign: 'center',
+                    fontSize: 'var(--text-base)',
+                    color: 'var(--fnt)',
+                  }}
+                >
+                  {!isFullyEmpty && !showTagSuggestions && (
+                    <div style={{ display: 'flex', justifyContent: 'center' }}>
+                      <StickerSlot name="search" size={72} />
+                    </div>
+                  )}
+                  {paletteEmptyText(scope, isFullyEmpty, showTagSuggestions)}
+                </div>
+              </Command.Empty>
+            )}
 
             {results.length > 0 && (
               <div className="silo-palette-group">

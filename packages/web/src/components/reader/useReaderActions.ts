@@ -20,9 +20,9 @@ export function useReaderActions(
   const id = link?.id ?? '';
   const currentId = useRef(id);
   currentId.current = id;
-  const trash = useTrashLink();
-  const restore = useRestoreLink();
-  const remove = useDeleteNow();
+  const trash = useTrashLink({ ownError: true });
+  const restore = useRestoreLink({ ownError: true });
+  const remove = useDeleteNow({ ownError: true });
   const triage = useTriageFeedPost();
   const save = useSaveFeedPost();
   const { openEdit } = useRowMenu();

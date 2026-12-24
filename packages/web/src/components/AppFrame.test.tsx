@@ -428,3 +428,29 @@ describe('AppFrame', () => {
     expect(screen.getByText('menu: none')).toBeDefined();
   });
 });
+
+describe('AppFrame notices', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const paste = (text: string) =>
+    fireEvent.paste(document.body, { clipboardData: { getData: () => text } });
+
+  it('names the host when a page-wide paste fails', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) =>
+        init?.method === 'POST'
+          ? jsonResponse({ error: 'internal_error', message: 'boom' }, 500)
+          : jsonResponse({ live: 0, trash: 0, purgeWindowDays: 30 }),
+      ),
+    );
+    renderAppFrame();
+
+    paste('https://example.com/article');
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain("Couldn't save example.com");
+  });
+});
