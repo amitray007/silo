@@ -1,6 +1,6 @@
 import { type QueryKey, useQueries, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
-import { apiGet } from './client';
+import { ApiError, apiGet } from './client';
 import type { LinkResponse, LinksResponse } from './types';
 
 const ROW_POLL_MS = 1500;
@@ -29,9 +29,15 @@ export function listPollInterval(data: Pages): number | false {
 
 const isSettled = (status: string | undefined) => status !== undefined && status !== 'enriching';
 
-async function fetchStatus(id: string, signal: AbortSignal) {
+/** A link that left the list, for example a dead page moved to Trash, has settled too. */
+async function fetchStatus(id: string, signal: AbortSignal): Promise<string> {
   const path = `/api/links/${encodeURIComponent(id)}?textOffset=0&textLimit=1`;
-  return (await apiGet<LinkResponse>(path, signal)).link.captureStatus;
+  try {
+    return (await apiGet<LinkResponse>(path, signal)).link.captureStatus;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return 'gone';
+    throw error;
+  }
 }
 
 /**

@@ -283,6 +283,24 @@ describe('useInfiniteLinks', () => {
       expect(vi.mocked(fetch).mock.calls.length).toBe(settledCalls);
     });
 
+    it('refetches the list and stops when the polled row is gone', async () => {
+      let rows = [enriching('1')];
+      vi.mocked(fetch).mockImplementation(async (input) => {
+        if (String(input) === '/api/links') return jsonResponse({ links: rows });
+        rows = [];
+        return jsonResponse({ error: 'not_found', message: 'No link' }, 404);
+      });
+
+      const { result } = renderHook(() => useInfiniteLinks(), { wrapper });
+
+      await waitFor(() => expect(result.current.data?.pages[0]?.links).toEqual([]), {
+        timeout: 3000,
+      });
+      await wait(1800);
+      expect(rowCalls()).toBe(1);
+      expect(listCalls()).toBe(2);
+    });
+
     it('does not poll each row when more than five are enriching', async () => {
       serve(
         () => ['1', '2', '3', '4', '5', '6'].map(enriching),
