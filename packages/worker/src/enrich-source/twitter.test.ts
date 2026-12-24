@@ -490,6 +490,22 @@ describe('enrichTwitter', () => {
       expect(result?.article).toEqual(mapped);
     });
 
+    it.each(['', '  '])('stores the article address when the post text is %j', async (text) => {
+      const shared = { text, article: { ...article, id: '42' } };
+      const thread = router({ [THREAD]: threadEnvelope('1', [post('1', 'dev', shared)]) });
+      const status = router({ [STATUS]: fxEmbedEnvelope(shared) });
+      const expected = { text: 'https://x.com/i/article/42', article: mapped };
+      expect(await enrichTwitter('1', thread.fetchFn)).toMatchObject(expected);
+      expect(await enrichTwitter('1234567890123456789', status.fetchFn)).toMatchObject(expected);
+    });
+
+    it('rejects an empty post text without a usable article', async () => {
+      const { fetchFn } = router({
+        [THREAD]: threadEnvelope('1', [post('1', 'dev', { text: '', article: { id: '42' } })]),
+      });
+      expect(await enrichTwitter('1', fetchFn)).toBeUndefined();
+    });
+
     it('still saves a post whose article is malformed', async () => {
       const { fetchFn } = router({
         [THREAD]: threadEnvelope('1', [post('1', 'dev', { article: { title: 5 } })]),

@@ -28,6 +28,10 @@ Two gaps leave X posts with the wrong text:
 - `retry_capture` with `fields: ["source"]` on an X post writes the source data and
   the text. It needs one FxEmbed call and no page fetch, so it is the cheap repair.
 - The Reader shows the article's title and paragraphs inside the post card.
+- FxEmbed gives an empty text for a post that only shares an article. The post text
+  is then `https://x.com/i/article/<id>`, from the article's own id.
+- A bare article link, full or shortened by X (`x.com/i/article/2074…`), is never
+  search text. A run that finds nothing better leaves the text column as it is.
 - List, search and MCP rows stay small: they never carry the article.
 
 ## Shape

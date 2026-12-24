@@ -606,6 +606,23 @@ describeIfPg('enrichLink (integration)', () => {
       expect(saved?.extractedText).toBe('On paper kites\n\nWind first.');
     });
 
+    it.each(['x.com/i/article/2074…', 'https://x.com/i/article/42'])(
+      'keeps the saved text when the stored post is only the link %s',
+      async (text) => {
+        const id = await savedPost(text.includes('…') ? '108' : '109', { ...post, text });
+        for (const fields of [undefined, ['source' as const]]) {
+          await core.requestEnrich(id, fields && { fields });
+          expect((await rerun(id, undefined))?.extractedText).toBe(signIn);
+        }
+      },
+    );
+
+    it('leaves a shortened article link out of the text', async () => {
+      const id = await savedPost('110');
+      const saved = await rerun(id, { ...post, text: 'x.com/i/article/2074…', article });
+      expect(saved?.extractedText).toBe('On paper kites\n\nWind first.');
+    });
+
     it('keeps a stored article when a fresh answer lacks it', async () => {
       const id = await savedPost('105', { ...post, article });
       const saved = await rerun(id, post);

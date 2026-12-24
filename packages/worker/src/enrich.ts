@@ -228,14 +228,19 @@ function withYouTubeSourceTitle(
 
 type TwitterData = Extract<SourceData, { kind: 'twitter' }>;
 
-/** A post text that is nothing but a link to an X article. */
-const ARTICLE_URL = /^https?:\/\/(?:www\.)?(?:x|twitter)\.com\/i\/article\/\d+\/?$/;
+/**
+ * A post text that is nothing but a link to an X article. Imported posts can hold
+ * the shortened form that X displays: `x.com/i/article/2074…`.
+ */
+const ARTICLE_URL = /^(?:https?:\/\/)?(?:www\.)?(?:x|twitter)\.com\/i\/article\/\d+[/…]?$/;
 
-/** The saved post's text, then its article. The article's own bare URL adds nothing. */
+/**
+ * The saved post's text, then its article. A bare article link is never text, so
+ * it cannot replace article text that the link already holds.
+ */
 function savedPostParts({ text, article }: TwitterData): string[] {
-  if (!article) return [text];
   const ownText = ARTICLE_URL.test(text.trim()) ? '' : text;
-  return [ownText, article.title, article.text];
+  return article ? [ownText, article.title, article.text] : [ownText];
 }
 
 /**
