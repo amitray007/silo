@@ -110,8 +110,8 @@ jobs:
             git diff --name-only "$BEFORE" "$AFTER"
             echo '__EOF__'
           } >> "$GITHUB_OUTPUT"
-          # NUL-join the commit messages into one env-safe value.
-          MSGS="$(git log --format=%B "$BEFORE".."$AFTER" | tr '\n' ' ')"
+          # Only the bump markers: every message together can pass the size limit of one variable.
+          MSGS="$(git log --format=%B "$BEFORE".."$AFTER" | grep -oE '#(minor|major)' | sort -u | tr '\n' ' ' || true)"
           echo "messages=$MSGS" >> "$GITHUB_OUTPUT"
 
       - name: plan releases (bump versions in place)
