@@ -34,6 +34,7 @@ export async function runQuietCapture(
         title: displayTitle,
         url: request.url,
         linkId: link.id,
+        note: link.notes ?? '',
         // Suggestions are loaded lazily if the user opens the edit card. A
         // second API round-trip must not delay the normal save confirmation.
         tags: [],
@@ -47,6 +48,7 @@ export async function runQuietCapture(
         title: message,
         url: request.url,
         linkId: '',
+        note: '',
         tags: [],
       });
     }
