@@ -331,26 +331,31 @@ describe('safeFetch — redirects', () => {
     }
   });
 
-  it.each([301, 302])(
-    'reports permanent redirects only for permanent status %s',
-    async (status) => {
-      handler = (req, res) => {
-        if (req.url === '/start') {
-          res.writeHead(status, { location: '/end' });
-          res.end();
-          return;
-        }
-        res.writeHead(200, { 'content-type': 'application/xml' });
-        res.end('<rss/>');
-      };
-      const result = await safeFetch(`http://example.test:${port}/start`, {
-        resolver: loopbackResolver(),
-        allowLoopbackForTests: true,
-      });
-      expect(result.ok).toBe(true);
-      if (result.ok) expect(result.permanentRedirect).toBe(status === 301 ? true : undefined);
-    },
-  );
+  it.each([
+    { hops: [301], stored: '/1' },
+    { hops: [302], stored: undefined },
+    { hops: [301, 308, 302, 301], stored: '/2' },
+    { hops: [302, 301], stored: undefined },
+  ])('reports where permanent redirects $hops end', async ({ hops, stored }) => {
+    handler = (req, res) => {
+      const hop = Number(req.url?.slice(1));
+      const status = hops[hop];
+      if (status) {
+        res.writeHead(status, { location: `/${hop + 1}` });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/xml' });
+      res.end('<rss/>');
+    };
+    const base = `http://example.test:${port}`;
+    const result = await safeFetch(`${base}/0`, {
+      resolver: loopbackResolver(),
+      allowLoopbackForTests: true,
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.permanentUrl).toBe(stored && `${base}${stored}`);
+  });
 
   it('blocks a redirect to a private/internal host at the redirect hop (does not follow)', async () => {
     handler = (_req, res) => {

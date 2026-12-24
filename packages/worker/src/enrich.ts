@@ -67,7 +67,10 @@ export interface EnrichLinkDeps {
     sourceKind: string,
     url: string,
     enabledPlugins?: SettingsMap['plugins'],
+    onRateLimited?: () => void,
   ) => Promise<SourceData | undefined>;
+  /** Queues a later source-only fetch for a rate-limited full capture. Must not throw. */
+  retrySource?: (linkId: string) => Promise<void>;
   /**
    * Reads the CURRENT `plugins` toggle map (plan 017 — "enforce the toggle").
    * Defaults to the real `core.getSetting`; tests inject a stub so a toggle
@@ -98,8 +101,8 @@ const defaultDeps: EnrichLinkDeps = {
   // no reason to override the fetcher), so this closes over the default and
   // forwards only `enabledPlugins` in the 3rd slot `enrichSource` actually
   // expects it in.
-  enrichSource: (sourceKind, url, enabledPlugins) =>
-    enrichSource(sourceKind, url, undefined, enabledPlugins),
+  enrichSource: (sourceKind, url, enabledPlugins, onRateLimited) =>
+    enrichSource(sourceKind, url, { fetchFn: safeFetch, onRateLimited }, enabledPlugins),
   getPluginsSetting: () => getSetting('plugins'),
   runXPostTitle: (post, abortSignal) => runAiFeature(xPostTitle, post, { abortSignal }),
 };
@@ -121,11 +124,8 @@ const defaultDeps: EnrichLinkDeps = {
  * distinction is about honesty of what silo actually captured, not about
  * whether a future retry is allowed.
  *
- * `not-found` (a true 404/410) is handled here only to keep this switch
- * exhaustive (`satisfies never`) — the worker branches on it BEFORE this
- * function is ever called (plan 025 U4: 404/410 → silent trash, never
- * recorded as a capture status), so `'bare'` is never actually observed
- * for this reason in practice.
+ * `not-found` (404/410) reaches this only for a link that is not trashed: a
+ * feed post, or a link that holds text, notes or highlights (see `softDelete`).
  */
 function mapSafeFetchFailureToStatus(
   reason: Exclude<SafeFetchResult, { ok: true }>['reason'],
@@ -250,7 +250,7 @@ function savedPostParts({ text, article }: TwitterData): string[] {
  * earlier thread posts, then the later ones, in thread order. Empty for other
  * sources and for empty posts.
  */
-function twitterTextFields(sourceData: SourceData | undefined): { text?: string } {
+export function twitterTextFields(sourceData: SourceData | undefined): { text?: string } {
   if (sourceData?.kind !== 'twitter') return {};
   const thread = [...(sourceData.threadBefore ?? []), ...(sourceData.threadAfter ?? [])];
   const text = [...savedPostParts(sourceData), ...thread.map((post) => post.text)]
@@ -263,11 +263,7 @@ function twitterTextFields(sourceData: SourceData | undefined): { text?: string 
  * The status fallback answers without the thread, and any answer can lack the
  * article. Keeps the stored article, and the stored thread of an unchanged post.
  */
-function keepStoredPostParts(
-  stored: SourceData | undefined,
-  fresh: SourceData | undefined,
-): SourceData | undefined {
-  if (stored?.kind !== 'twitter' || fresh?.kind !== 'twitter') return fresh;
+function keepStoredPostParts(stored: TwitterData, fresh: TwitterData): TwitterData {
   const article = fresh.article ?? stored.article;
   const keepThread = !fresh.threadBefore && !fresh.threadAfter && fresh.text === stored.text;
   const { threadBefore, threadAfter } = keepThread ? stored : fresh;
@@ -285,6 +281,24 @@ function postTextFields(
   other: SourceData | undefined,
 ): { text?: string } {
   return twitterTextFields(preferred?.kind === 'twitter' ? preferred : other);
+}
+
+/**
+ * A fallback provider can answer with less than what is stored. Keeps the
+ * stored parts of an X post, and the stored YouTube fields the new answer lacks.
+ */
+export function keepStoredSourceFields(
+  stored: SourceData | undefined,
+  fresh: SourceData | undefined,
+): SourceData | undefined {
+  if (stored?.kind === 'twitter' && fresh?.kind === 'twitter') {
+    return keepStoredPostParts(stored, fresh);
+  }
+  if (stored?.kind === 'youtube' && fresh?.kind === 'youtube' && stored.videoId === fresh.videoId) {
+    const present = Object.entries(fresh).filter(([, value]) => value != null);
+    return { ...stored, ...(Object.fromEntries(present) as typeof fresh) };
+  }
+  return fresh;
 }
 
 /**
@@ -425,7 +439,36 @@ export async function enrichLink(
     await enrichSelectedFields(link, plan, deps);
     return;
   }
-  await enrichFullLink(link, deps, job);
+  await enrichThenRetrySource(link, deps, job);
+}
+
+/** `enrichLink` with a rate-limited source queued for another try. */
+export function enrichLinkRetryingSource(
+  retrySource: NonNullable<EnrichLinkDeps['retrySource']>,
+): typeof enrichLink {
+  return (linkId, deps = defaultDeps, job) => enrichLink(linkId, { ...deps, retrySource }, job);
+}
+
+/** The retry is queued after the capture is recorded, so it never races that write. */
+async function enrichThenRetrySource(
+  link: LinkSummaryWithTags,
+  deps: EnrichLinkDeps,
+  job: EnrichJobData | undefined,
+): Promise<void> {
+  let rateLimited = false;
+  const onRateLimited = () => {
+    rateLimited = true;
+  };
+  await enrichFullLink(
+    link,
+    {
+      ...deps,
+      enrichSource: (sourceKind, url, plugins) =>
+        deps.enrichSource(sourceKind, url, plugins, onRateLimited),
+    },
+    job,
+  );
+  if (rateLimited) await deps.retrySource?.(link.id);
 }
 
 async function enrichFeedMedia(link: LinkSummaryWithTags): Promise<void> {
@@ -479,7 +522,7 @@ async function enrichFullLink(
     .catch(() => undefined)
     .then((source) => {
       if (aiController.signal.aborted) return undefined;
-      const input = aiTitleInput(link, source, job);
+      const input = aiTitleInput(link, keepStoredSourceFields(storedSource(link), source), job);
       return input && runXPostTitle ? startAiTitle(input, runXPostTitle, aiController) : undefined;
     });
   try {
@@ -500,16 +543,12 @@ async function enrichFullLink(
         ? extractYouTubeWatch(fetchResult.html, fetchResult.finalUrl)
         : undefined;
     const stored = storedSource(link);
-    const sourceData = youtube?.sourceData ?? keepStoredPostParts(stored, enrichedSource);
+    const sourceData = keepStoredSourceFields(stored, youtube?.sourceData ?? enrichedSource);
     const postText = postTextFields(sourceData, stored);
 
-    // A confirmed 404/410 (plan 025 U4): the target genuinely no longer exists,
-    // not merely unreachable/blocked/slow — silently trash it and stop. This is
-    // terminal, so it bypasses `recordEnrichment` entirely (there is no capture
-    // status to record; the link is gone). Every OTHER fetch failure (blocked,
-    // rate-limited, 5xx, timeout, DNS, etc.) still flows to the existing
-    // `mapSafeFetchFailureToStatus` -> `recordEnrichment` degraded path below —
-    // those mean "couldn't fetch right now", not "doesn't exist".
+    // A confirmed 404/410 (plan 025 U4) silently trashes a link that holds
+    // nothing worth keeping. `softDelete` decides; when it declines, the failure
+    // is recorded like any other ("couldn't fetch", not "gone").
     // A re-run of a `full` link (floor `full`) never trashes it: it takes the
     // degraded branch below and stays `full` with its old data.
     if (!fetchResult.ok && fetchResult.reason === 'not-found' && !holdFull) {
@@ -581,7 +620,7 @@ type NarrowLink = Pick<
 >;
 type EnrichPlan = NonNullable<ReturnType<typeof planEnrich>>;
 
-function storedSource(link: NarrowLink): SourceData | undefined {
+export function storedSource(link: Pick<NarrowLink, 'sourceData'>): SourceData | undefined {
   const parsed = sourceDataSchema.safeParse(link.sourceData);
   return parsed.success ? parsed.data : undefined;
 }
@@ -596,7 +635,7 @@ async function narrowSource(
   if (!plan.source && !missingPost) return stored;
   const plugins = await deps.getPluginsSetting().catch(() => SETTINGS_DEFAULTS.plugins);
   const fresh = await deps.enrichSource(link.sourceKind, link.url, plugins).catch(() => undefined);
-  return keepStoredPostParts(stored, fresh);
+  return keepStoredSourceFields(stored, fresh);
 }
 
 /**

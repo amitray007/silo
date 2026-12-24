@@ -10,6 +10,7 @@ export function ConfirmDialog({
   actionLabel,
   item = title,
   pending = false,
+  cancelLabel = 'Cancel',
   onConfirm,
   onClose,
 }: {
@@ -19,6 +20,7 @@ export function ConfirmDialog({
   actionLabel?: string;
   item?: ReactNode;
   pending?: boolean;
+  cancelLabel?: string;
   onConfirm: () => void;
   onClose: () => void;
 }) {
@@ -49,7 +51,7 @@ export function ConfirmDialog({
       </div>
       <div className="silo-modal-footer">
         <button type="button" className="silo-edit-footer-btn" disabled={pending} onClick={dismiss}>
-          Cancel
+          {cancelLabel}
         </button>
         <button
           type="button"

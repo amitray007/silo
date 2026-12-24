@@ -11,7 +11,7 @@ import { HTML_ACCEPT, type SafeFetchResult, safeFetch } from '../fetch/safe-fetc
 import { PageCache } from './cache.js';
 import { addDarkPageStyle } from './dark-theme.js';
 import { ViewLimit } from './limit.js';
-import { allowsFraming } from './policy.js';
+import { loadsDirectly } from './policy.js';
 import { TransformPool } from './pool.js';
 import type { StyledPage } from './stylesheets.js';
 import { pageTextLength } from './text.js';
@@ -37,7 +37,7 @@ type ViewerOptions = {
   waitMs?: number;
 };
 
-function hintFor(page: Page, origin: string): FrameHint {
+function hintFor(page: Page, url: string, origin: string): FrameHint {
   if (page.reason === 'blocked') return { mode: 'none', reason: 'blocked' };
   const contentType = page.contentType ? { contentType: page.contentType } : {};
   const mime = page.contentType?.split(';')[0]?.trim().toLowerCase() ?? '';
@@ -55,8 +55,7 @@ function hintFor(page: Page, origin: string): FrameHint {
     page.cssDarkTheme === undefined
       ? {}
       : { darkTheme: page.cssDarkTheme || page.scriptDarkTheme === true };
-  if (allowsFraming(page, page.finalUrl, origin))
-    return { mode: 'direct', ...contentType, ...directTheme };
+  if (loadsDirectly(page, url, origin)) return { mode: 'direct', ...contentType, ...directTheme };
   if (page.reason) return { mode: 'none', reason: page.reason, ...contentType };
   if (page.html && (page.textLength ?? 0) < 200)
     return { mode: 'none', reason: 'needs-script', ...contentType };
@@ -211,7 +210,7 @@ export function createPageViewer(options: ViewerOptions = {}): {
     const frame =
       page.reason === 'blocked'
         ? await archiveHint(id, url, signal, archiveSnapshotAt)
-        : hintFor(page, origin);
+        : hintFor(page, url, origin);
     return { frame, ...(page.html ? { html: page.html.toString() } : {}) };
   };
   return {

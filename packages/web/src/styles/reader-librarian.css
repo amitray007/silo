@@ -416,6 +416,11 @@ body:has(.silo-reader-dock[data-chat="true"]) .silo-continue {
   width: max-content;
   margin-inline: auto;
 }
+.silo-chat-diagram-source {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
 .silo-chat-answer [data-streamdown="mermaid"] svg {
   display: block;
 }
@@ -731,6 +736,7 @@ body:has(.silo-reader-dock[data-chat="true"]) .silo-continue {
   line-height: 1.4;
 }
 .silo-chat-approval-note {
+  overflow-wrap: anywhere;
   color: var(--mut);
   font-size: 13px;
   line-height: 1.45;

@@ -57,6 +57,46 @@ const ALLOWED_PROTOCOLS: ReadonlySet<string> = new Set(['http:', 'https:']);
  */
 const MAX_URL_LENGTH = 8192;
 
+/** `#/…` and `#!…` address separate pages of a hash-routed site. */
+const ROUTE_FRAGMENT = /^#[/!]/;
+
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+const NAME_WITH_PORT = /^([^/?#:]+):\d+(?=$|[/?#])/;
+
+/** `example.com:8080` and `localhost:3000` also look like a scheme. */
+function isHostWithPort(url: string): boolean {
+  const name = NAME_WITH_PORT.exec(url)?.[1];
+  if (name === undefined) return false;
+  return name.toLowerCase() === 'localhost' || name.slice(1, -1).includes('.');
+}
+
+function withProtocol(url: string): string {
+  if (url.startsWith('//')) return `https:${url}`;
+  return SCHEME.test(url) && !isHostWithPort(url) ? url : `https://${url}`;
+}
+
+export class InvalidUrlError extends Error {
+  override name = 'InvalidUrlError';
+  constructor() {
+    super('Not a valid http(s) URL');
+  }
+}
+
+/**
+ * `raw` as a storable web address (trimmed, `https://` added when it has no
+ * scheme), or `null` when it is not an http(s) address. Without a scheme only a
+ * dotted host, `localhost` or an IP counts, so that a plain word is not a link.
+ */
+export function captureUrl(raw: string): string | null {
+  const url = withProtocol(raw.trim());
+  if (!canonicalize(url).ok) return null;
+  if (/^https?:/i.test(raw.trim())) return url;
+  const { hostname } = new URL(url);
+  const isHost =
+    hostname === 'localhost' || hostname.startsWith('[') || /[^.]\.[^.]/.test(hostname);
+  return isHost ? url : null;
+}
+
 export type CanonicalizeResult = {
   /**
    * The canonicalized URL on success, or the original `rawUrl` unchanged
@@ -76,8 +116,8 @@ export type CanonicalizeResult = {
 /**
  * Normalize a URL into a stable, dedup-friendly canonical form.
  *
- * Wraps `normalize-url@9`: forces https, strips hash/www/trailing-slash and
- * auth, sorts query parameters, and strips known tracking parameters (utm_*
+ * Wraps `normalize-url@9`: forces https, strips www/trailing-slash, auth and
+ * any fragment that is not a route (`#/`, `#!`), sorts query parameters, and strips known tracking parameters (utm_*
  * plus common ad-platform params — see `TRACKING_QUERY_PARAMETERS`) while
  * preserving non-tracking, page-defining params (e.g. `?id=123`).
  *
@@ -86,19 +126,21 @@ export type CanonicalizeResult = {
  * parsed — the link is still saveable but is neither a safe href nor a dedup
  * key. Only `ok: true` results are safe to render as a link and to dedup on.
  */
-export function canonicalize(rawUrl: string): CanonicalizeResult {
+export function canonicalize(
+  rawUrl: string,
+  { keepFragment = false }: { keepFragment?: boolean } = {},
+): CanonicalizeResult {
   // Bound work on untrusted input before doing any parsing.
   if (rawUrl.length > MAX_URL_LENGTH) {
     return { canonical: rawUrl, ok: false };
   }
 
   // Reject dangerous / non-web schemes at the boundary. Parse with the WHATWG
-  // URL first (after applying normalize-url's default-protocol behavior for
-  // scheme-less input like `example.com`).
-  const withProtocol = /^[a-z][a-z0-9+.-]*:/i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+  // URL first, with a protocol added for scheme-less input like `example.com`.
+  const url = withProtocol(rawUrl.trim());
   let protocol: string;
   try {
-    protocol = new URL(withProtocol).protocol;
+    protocol = new URL(url).protocol;
   } catch {
     return { canonical: rawUrl, ok: false };
   }
@@ -107,10 +149,10 @@ export function canonicalize(rawUrl: string): CanonicalizeResult {
   }
 
   try {
-    const canonical = normalizeUrl(rawUrl, {
+    const canonical = normalizeUrl(url, {
       defaultProtocol: 'https',
       forceHttps: true,
-      stripHash: true,
+      stripHash: !keepFragment && !ROUTE_FRAGMENT.test(new URL(url).hash),
       stripWWW: true,
       removeTrailingSlash: true,
       sortQueryParameters: true,
@@ -121,4 +163,20 @@ export function canonicalize(rawUrl: string): CanonicalizeResult {
   } catch {
     return { canonical: rawUrl, ok: false };
   }
+}
+
+/**
+ * Every canonical value a saved copy of `rawUrl` may be stored under, the one
+ * with its fragment first: a feed post with its own publisher id keeps it.
+ * Empty when the url cannot be canonicalized.
+ */
+export function canonicalForms(rawUrl: string): string[] {
+  const { canonical, ok } = canonicalize(rawUrl);
+  if (!ok) return [];
+  return [...new Set([canonicalize(rawUrl, { keepFragment: true }).canonical, canonical])];
+}
+
+/** The canonical value of the page that `rawUrl` is on, without any fragment. */
+export function pageForm(rawUrl: string): string {
+  return canonicalize(rawUrl.replace(/#.*$/s, '')).canonical;
 }

@@ -23,6 +23,12 @@ describe('preferences', () => {
     expect(getBaseUrl()).toBe(DEFAULT_BASE_URL);
   });
 
+  it('getBaseUrl drops trailing slashes', async () => {
+    getPreferenceValues.mockReturnValue({ baseUrl: 'https://silo.example.com/ ' });
+    const { getBaseUrl } = await import('./preferences.js');
+    expect(getBaseUrl()).toBe('https://silo.example.com');
+  });
+
   it('getToken returns the configured token, trimmed', async () => {
     getPreferenceValues.mockReturnValue({ baseUrl: 'x', token: '  sekret  ' });
     const { getToken } = await import('./preferences.js');

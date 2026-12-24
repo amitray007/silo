@@ -114,6 +114,54 @@ describeIfPg('transactional enqueue (integration)', () => {
       await inspectPool.query('delete from feeds');
     }
   });
+  it('a queued repeat of a running link does not delay other links', async () => {
+    const started: string[] = [];
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const save = (path: string) =>
+      core.createLink({ url: `https://example.com/${path}`, sourceKind: 'link' });
+    await inspectPool.query("delete from pgboss.job where name = 'enrich-link'");
+    const slow = await save('slow');
+    const workId = await boss.work<{ linkId: string }>(
+      queueMod.ENRICH_LINK_QUEUE,
+      // Two slots leave one lone poller: overlapping pollers would step past a locked row by chance.
+      { ...queueMod.ENRICH_LINK_WORK_OPTIONS, localConcurrency: 2, pollingIntervalSeconds: 0.5 },
+      async ([job]) => {
+        started.push(job?.data.linkId ?? '');
+        if (job?.data.linkId === slow.id) await held;
+      },
+    );
+    try {
+      await vi.waitFor(() => expect(started).toEqual([slow.id]), { timeout: 5_000 });
+      await save('slow');
+      expect(await activeJobCount(slow.id)).toBe(2);
+      const other = await save('other');
+      await vi.waitFor(() => expect(started).toContain(other.id), { timeout: 2_000 });
+      release();
+      await vi.waitFor(() => expect(started).toEqual([slow.id, other.id, slow.id]), {
+        timeout: 5_000,
+      });
+    } finally {
+      release();
+      await boss.offWork(queueMod.ENRICH_LINK_QUEUE, { id: workId });
+    }
+  });
+
+  it('stores one delayed source retry per link, and none past the cap', async () => {
+    const linkId = '00000000-0000-4000-8000-000000000001';
+    await queueMod.enqueueSourceRetry(boss, linkId, 1);
+    await queueMod.enqueueSourceRetry(boss, linkId, 1);
+    await queueMod.enqueueSourceRetry(boss, '00000000-0000-4000-8000-000000000002', 4);
+    const jobs = await inspectPool.query(
+      `select singleton_key, start_after > now() + interval '14 minutes' as delayed
+       from pgboss.job where name = $1`,
+      [queueMod.ENRICH_SOURCE_RETRY_QUEUE],
+    );
+    expect(jobs.rows).toEqual([{ singleton_key: linkId, delayed: true }]);
+  });
+
   it('createLink enqueues exactly one enrich-link job for the new link', async () => {
     const link = await core.createLink({ url: 'https://example.com/enq', sourceKind: 'link' });
     expect(await activeJobCount(link.id)).toBe(1);

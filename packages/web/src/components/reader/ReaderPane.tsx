@@ -4,7 +4,7 @@ import type { LinkJson } from '../../api/types';
 import { layoutMedia, useMediaQuery } from '../../lib/breakpoints';
 import { purgeCountdownDays } from '../../lib/buckets';
 import { isFeedPost } from '../../lib/isFeedPost';
-import { deriveTitleFromUrl } from '../../lib/url';
+import { displayTitle } from '../../lib/url';
 import { useHideOnScroll } from '../../lib/useHideOnScroll';
 import { useHideOnViewScroll } from '../../lib/useHideOnViewScroll';
 import { useHideWhileReading } from '../../lib/useHideWhileReading';
@@ -331,8 +331,8 @@ function ReaderArticle({
           </div>
         </div>
       )}
-      {video && <ReaderPlayer embed={video} url={link.url} />}
-      <h2>{link.title ?? deriveTitleFromUrl(link.url)}</h2>
+      {video && <ReaderPlayer key={video.src} embed={video} url={link.url} />}
+      <h2>{displayTitle(link)}</h2>
       <YouTubeStats source={link.sourceData} />
       <ReaderMeta key={link.id} link={link} trashed={trashed} />
       <div className="silo-reader-body-column">

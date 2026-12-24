@@ -24,12 +24,20 @@ export function isBlockedHost(url: string): boolean {
   }
 }
 
+/** kokoro-js caches any reply as the voice, so an error reply must not reach it. */
+async function requireOk(reply: Promise<Response>): Promise<Response> {
+  const response = await reply;
+  if (!response.ok) throw new TypeError(`The voice file request failed: ${response.status}`);
+  return response;
+}
+
 /** `filesBase` is silo's route for Kokoro files, without a trailing slash. */
 export function siloFetch(filesBase: string, upstream: typeof fetch): typeof fetch {
   return (input, init) => {
     const url = urlOf(input);
     if (url.startsWith(KOKORO_VOICES)) {
-      return upstream(`${filesBase}/voices/${url.slice(KOKORO_VOICES.length)}`, init);
+      const voice = url.slice(KOKORO_VOICES.length);
+      return requireOk(upstream(`${filesBase}/voices/${voice}`, init));
     }
     if (isBlockedHost(url)) {
       return Promise.reject(

@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
+import { emitAuthCleared } from './api/auth';
 import { ThemeProvider } from './theme/ThemeProvider';
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -118,5 +119,66 @@ describe('App routing', () => {
   it('renders a calm not-found view for an unknown path', async () => {
     renderApp(['/nope']);
     await waitFor(() => expect(screen.getByText(/Not found/i)).toBeDefined());
+  });
+});
+
+describe('session loss', () => {
+  beforeEach(() => {
+    // jsdom has no modal dialogs.
+    HTMLDialogElement.prototype.showModal = function () {
+      this.open = true;
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/auth/check'))
+          return jsonResponse({ authRequired: true, authenticated: true });
+        if (url === '/api/tags') return jsonResponse({ tags: [] });
+        if (url.includes('/api/links')) return jsonResponse({ links: [] });
+        return jsonResponse({ ok: true, live: 0, trash: 0, purgeWindowDays: 30 });
+      }),
+    );
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  const listCalls = () =>
+    vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith('/api/links')).length;
+
+  it('covers the mounted app with the login screen and refetches after login', async () => {
+    renderApp(['/']);
+    const heading = await screen.findByRole('heading', { name: 'Library' });
+    await screen.findByText('Nothing saved yet');
+
+    act(() => emitAuthCleared());
+    const password = screen.getByLabelText('Password');
+    fireEvent.keyDown(password, { key: 'Escape' });
+    expect(heading.isConnected).toBe(true);
+    expect(password.isConnected).toBe(true);
+
+    const dialog = password.closest('dialog') as HTMLDialogElement;
+    dialog.open = false;
+    fireEvent(dialog, new Event('close'));
+    expect(dialog.open).toBe(true);
+
+    act(() => password.blur());
+    fireEvent.keyDown(document.body, { key: 'k', metaKey: true });
+    expect(document.querySelector('.silo-palette')).toBeNull();
+
+    const before = listCalls();
+    fireEvent.change(password, { target: { value: 'secret' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(screen.queryByLabelText('Password')).toBeNull());
+    expect(heading.isConnected).toBe(true);
+    await waitFor(() => expect(listCalls()).toBeGreaterThan(before));
+  });
+
+  it('removes the app on Log out', async () => {
+    renderApp(['/']);
+    const heading = await screen.findByRole('heading', { name: 'Library' });
+    fireEvent.click(screen.getByRole('button', { name: /log out/i }));
+    await screen.findByLabelText('Password');
+    expect(heading.isConnected).toBe(false);
   });
 });

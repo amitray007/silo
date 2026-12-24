@@ -11,7 +11,7 @@ export const DEFAULT_BASE_URL = 'http://localhost:8787';
 /** Reads the extension's configured base URL, falling back to the default when unset/blank. */
 export function getBaseUrl(): string {
   const prefs = getPreferenceValues<Preferences>();
-  return prefs.baseUrl?.trim() || DEFAULT_BASE_URL;
+  return prefs.baseUrl?.trim().replace(/\/+$/, '') || DEFAULT_BASE_URL;
 }
 
 /** Reads the extension's configured API token, if any. */

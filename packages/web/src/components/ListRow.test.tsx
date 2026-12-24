@@ -313,3 +313,9 @@ it.each([
     expect(screen.queryByRole('button', { name: 'Archive' }) !== null).toBe(!editable);
   },
 );
+
+it('shows the title derived from the address when the stored title is blank', () => {
+  const blank = makeLink({ id: 'blank', title: ' ', url: 'https://example.com/a-saved-post' });
+  const { container } = render(<Row link={blank} />);
+  expect(titleElement(container).textContent).toBe('A saved post');
+});

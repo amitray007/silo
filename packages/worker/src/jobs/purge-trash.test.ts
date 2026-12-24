@@ -45,7 +45,9 @@ describeIfPg('runPurgeTrash (integration)', () => {
   });
 
   afterEach(async () => {
-    await rawDb.execute(sql`truncate table link_tags, links, tags restart identity cascade`);
+    await rawDb.execute(
+      sql`truncate table link_tags, links, tags, settings restart identity cascade`,
+    );
     delete process.env.SILO_TRASH_PURGE_DAYS;
   });
 
@@ -123,5 +125,19 @@ describeIfPg('runPurgeTrash (integration)', () => {
     await purgeTrashMod.runPurgeTrash();
 
     expect(await stillExists(justTrashed.id)).toBe(true);
+  });
+
+  it('keeps links inside the window chosen in Settings', async () => {
+    await rawDb.execute(
+      sql`insert into settings (key, value) values ('trashPurgeDays', '90'::jsonb)`,
+    );
+    const old = await insertTrashedLink(
+      'https://example.com/job-setting',
+      new Date(Date.now() - 60 * DAY_MS),
+    );
+
+    await purgeTrashMod.runPurgeTrash();
+
+    expect(await stillExists(old.id)).toBe(true);
   });
 });

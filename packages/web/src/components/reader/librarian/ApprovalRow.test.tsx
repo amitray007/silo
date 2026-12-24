@@ -77,3 +77,15 @@ it('names the tag from the MCP input', () => {
   show('delete_tag', { tag: 'science' });
   expect(screen.getByRole('group', { name: 'Delete the tag “science”?' })).toBeTruthy();
 });
+
+it.each([
+  ['capture_link', { url: 'https://example.com/a?b=1' }, 'Save to your library?'],
+  ['capture_link', { urls: ['https://example.com/a?b=1', 'x.test'] }, 'Save to your library?'],
+  ['subscribe_feed', { url: 'https://example.com/a?b=1' }, 'Subscribe to this feed?'],
+])('names the %s action and shows each full address', (name, input, sentence) => {
+  show(name, input);
+  expect(screen.getByRole('group', { name: sentence })).toBeTruthy();
+  for (const address of Object.values(input).flat())
+    expect(screen.getByText(String(address))).toBeTruthy();
+  expect(screen.queryByRole('link')).toBeNull();
+});

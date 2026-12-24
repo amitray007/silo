@@ -518,3 +518,68 @@ it('keeps the keyboard down when opening or reopening stored messages', async ()
   fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
   expect(document.activeElement).toBe(field);
 });
+
+const stored = (id: string, role: 'user' | 'assistant', text: string) => ({
+  id,
+  role,
+  parts: [{ type: 'text', text }],
+});
+
+/** A dock on one stored chat whose posts never arrive. */
+function offlineDock(linkId: string, messages: () => unknown[]) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/messages')) throw new TypeError('offline');
+      if (url.startsWith('/api/links/')) return json({ link: { title: 'Target', highlights: [] } });
+      if (url.includes('?')) return json({ chats: [summary], nextCursor: null });
+      return json({ chat: summary, messages: messages() });
+    }),
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <DockChat linkId={linkId} onFold={() => {}} />
+    </QueryClientProvider>,
+  );
+  return client;
+}
+
+it('keeps the typed question when Send did not post, then takes newer stored messages', async () => {
+  let messages = [stored('q1', 'user', 'First question')];
+  const client = offlineDock('article-offline', () => messages);
+  await screen.findByText('First question');
+  const field = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Ask the Librarian' });
+  fireEvent.change(field, { target: { value: 'Second question' } });
+  fireEvent.submit(screen.getByRole('button', { name: 'Send' }).closest('form')!);
+  await screen.findByRole('alert');
+  await waitFor(() => expect(field.value).toBe('Second question'));
+  await waitFor(() => expect(screen.getByRole('log').textContent).not.toContain('Second question'));
+  messages = [...messages, stored('a1', 'assistant', 'The stored answer')];
+  await client.invalidateQueries({ queryKey: ['librarian'] });
+  await screen.findByText('The stored answer');
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('brings Allow and Deny back when the decision did not get through', async () => {
+  offlineDock('article-approval-offline', () => [
+    {
+      id: 'waiting',
+      role: 'assistant',
+      parts: [
+        {
+          type: 'dynamic-tool',
+          toolName: 'trash_link',
+          toolCallId: 'call',
+          state: 'approval-requested',
+          input: { id: 'link' },
+          approval: { id: 'approval', signature: 'signed' },
+        },
+      ],
+    },
+  ]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Allow' }));
+  await screen.findByRole('alert');
+  expect(screen.getByRole('button', { name: 'Allow' })).toBeTruthy();
+});

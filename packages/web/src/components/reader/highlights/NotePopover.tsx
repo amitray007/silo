@@ -49,10 +49,16 @@ export function NotePopover({
   const saved = item.highlight.note ?? '';
   const [, tick] = useState(0);
   const [draft, setDraft] = useState(saved);
+  /** The note the draft started from; only a draft that differs from it is the reader's. */
+  const [base, setBase] = useState(saved);
+  if (saved !== base && (draft === base || draft === saved)) {
+    setBase(saved);
+    setDraft(saved);
+  }
   const field = useRef<HTMLTextAreaElement>(null);
   const box = useRef<HTMLDivElement>(null);
-  const latest = useRef({ draft, id: item.id, saved, range: item.range, onClose, onSetNote });
-  latest.current = { draft, id: item.id, saved, range: item.range, onClose, onSetNote };
+  const latest = useRef({ draft, id: item.id, base, range: item.range, onClose, onSetNote });
+  latest.current = { draft, id: item.id, base, range: item.range, onClose, onSetNote };
   // The newest handlers are read at call time, so a parent re-render never re-runs the effect below.
   useEscapeLayer(!phone, () => latest.current.onClose());
 
@@ -72,7 +78,7 @@ export function NotePopover({
       el?.setSelectionRange(el.value.length, el.value.length);
     }
     const save = () => {
-      const { draft: text, id, saved: before, onSetNote: write } = latest.current;
+      const { draft: text, id, base: before, onSetNote: write } = latest.current;
       if (text !== before) write(id, text);
     };
     if (phone) {
@@ -123,7 +129,7 @@ export function NotePopover({
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
         onBlur={() => {
-          if (draft !== saved) onSetNote(item.id, draft);
+          if (draft !== base) onSetNote(item.id, draft);
         }}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && !event.shiftKey) {
@@ -159,7 +165,7 @@ export function NotePopover({
           title="Delete highlight"
           onClick={() => {
             // The note dies with the highlight: skip the save-on-close.
-            latest.current.draft = latest.current.saved;
+            latest.current.draft = latest.current.base;
             onDelete(item.id);
             onClose();
           }}

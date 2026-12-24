@@ -5,9 +5,10 @@ import type {
   oauthCodes as OAuthCodesTable,
 } from '@silo/db';
 import { postgresReachable } from '@silo/db/test-support/disposable-database';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { drizzle } from 'drizzle-orm/node-postgres';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { Client } from 'pg';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { setupPgHarness } from '../test-support/pg-harness.js';
 import type * as OAuthOps from './oauth.js';
 
@@ -59,10 +60,27 @@ describeIfPg('oauth core logic (integration)', () => {
     await rawDb.delete(oauthClients);
   });
 
+  /** Moves every client and token creation time past the retention period. */
+  async function ageEverything(days = 91) {
+    const createdAt = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+    await rawDb.update(accessTokens).set({ createdAt });
+    await rawDb.update(oauthClients).set({ createdAt });
+  }
+
   async function registerClient(name = 'Claude') {
     return ops.registerOAuthClient({
       clientName: name,
       redirectUris: ['https://claude.ai/api/mcp/auth_callback'],
+    });
+  }
+
+  async function createCode(clientId: string) {
+    return ops.createAuthCode({
+      clientId,
+      redirectUri: 'https://claude.ai/api/mcp/auth_callback',
+      codeChallenge: 'challenge-value',
+      codeChallengeMethod: 'S256',
+      resource: RESOURCE,
     });
   }
 
@@ -290,7 +308,10 @@ describeIfPg('oauth core logic (integration)', () => {
     });
   });
 
-  describe('createAuthCode / consumeAuthCode', () => {
+  describe('createAuthCode / exchangeAuthCode', () => {
+    const exchange = (code: string, clientId: string) =>
+      ops.exchangeAuthCode({ code, clientId }, () => ({ ok: true, resource: RESOURCE }));
+
     it('consumes a valid code exactly once — a replay fails', async () => {
       const client = await registerClient();
       const code = await ops.createAuthCode({
@@ -302,16 +323,21 @@ describeIfPg('oauth core logic (integration)', () => {
       });
       expect(code).toMatch(/^oac_/);
 
-      const first = await ops.consumeAuthCode(code);
-      expect(first?.clientId).toBe(client.id);
-      expect(first?.resource).toBe(RESOURCE);
+      const seen: OAuthOps.OAuthCode[] = [];
+      const first = await ops.exchangeAuthCode({ code, clientId: client.id }, (codeRow) => {
+        seen.push(codeRow);
+        return { ok: true, resource: RESOURCE };
+      });
+      expect(first?.ok).toBe(true);
+      expect(seen).toMatchObject([{ clientId: client.id, resource: RESOURCE }]);
 
-      const replay = await ops.consumeAuthCode(code);
+      const replay = await exchange(code, client.id);
       expect(replay).toBeNull();
     });
 
     it('returns null for an unknown code', async () => {
-      expect(await ops.consumeAuthCode('oac_never-issued')).toBeNull();
+      const client = await registerClient();
+      expect(await exchange('oac_never-issued', client.id)).toBeNull();
     });
 
     it('rejects an expired code', async () => {
@@ -331,15 +357,11 @@ describeIfPg('oauth core logic (integration)', () => {
         .set({ expiresAt: new Date(Date.now() - 1000) })
         .where(eq(oauthCodes.code, code));
 
-      expect(await ops.consumeAuthCode(code)).toBeNull();
+      expect(await exchange(code, client.id)).toBeNull();
     });
 
-    it('cannot be double-spent by two concurrent callers racing the same code (M2 regression)', async () => {
-      // Regression guard for review fix M2: consumeAuthCode used to be a
-      // separate SELECT-then-DELETE, so two concurrent requests could both
-      // observe the row via SELECT before either DELETE landed, and both
-      // would proceed to spend it. The atomic DELETE...RETURNING makes
-      // Postgres serialize the deletes — only one caller can ever get a row.
+    it('cannot be double-spent by two concurrent callers racing the same code', async () => {
+      // The atomic DELETE...RETURNING gives the row to one caller only.
       const client = await registerClient();
       const code = await ops.createAuthCode({
         clientId: client.id,
@@ -350,8 +372,8 @@ describeIfPg('oauth core logic (integration)', () => {
       });
 
       const [first, second] = await Promise.all([
-        ops.consumeAuthCode(code),
-        ops.consumeAuthCode(code),
+        exchange(code, client.id),
+        exchange(code, client.id),
       ]);
       const winners = [first, second].filter((r) => r !== null);
       expect(winners).toHaveLength(1);
@@ -460,6 +482,44 @@ describeIfPg('oauth core logic (integration)', () => {
   });
 
   describe('rotateRefreshToken', () => {
+    it('gives two concurrent refreshes of one token the same successor pair', async () => {
+      const client = await registerClient();
+      const issued = await ops.issueOAuthTokens({ clientId: client.id, resource: RESOURCE });
+      const request = {
+        refreshToken: issued.refreshToken,
+        clientId: client.id,
+        resource: RESOURCE,
+      };
+
+      const results = await Promise.all(
+        Array.from({ length: 5 }, () => ops.rotateRefreshToken(request)),
+      );
+
+      expect(new Set(results.map((r) => r?.refreshToken)).size).toBe(1);
+      expect(results[0]).not.toBeNull();
+    });
+
+    it('erases raw successor tokens once the grace window has ended', async () => {
+      const client = await registerClient();
+      const issued = await ops.issueOAuthTokens({ clientId: client.id, resource: RESOURCE });
+      await ops.rotateRefreshToken({
+        refreshToken: issued.refreshToken,
+        clientId: client.id,
+        resource: RESOURCE,
+      });
+      const oldRow = eq(accessTokens.tokenHash, ops.hashToken(issued.refreshToken));
+      await rawDb
+        .update(accessTokens)
+        .set({ expiresAt: new Date(Date.now() - 1000) })
+        .where(oldRow);
+
+      await ops.clearExpiredSuccessors();
+
+      const [row] = await rawDb.select().from(accessTokens).where(oldRow);
+      expect(row?.successorAccessToken).toBeNull();
+      expect(row?.successorRefreshToken).toBeNull();
+    });
+
     it('issues a fresh pair; the old access token stops authenticating immediately', async () => {
       const client = await registerClient();
       const issued = await ops.issueOAuthTokens({ clientId: client.id, resource: RESOURCE });
@@ -662,6 +722,60 @@ describeIfPg('oauth core logic (integration)', () => {
     });
   });
 
+  describe('unused client cap', () => {
+    async function seedUnusedClients(createdAt: Date) {
+      await rawDb.insert(oauthClients).values(
+        Array.from({ length: ops.MAX_UNUSED_OAUTH_CLIENTS }, (_, i) => ({
+          id: `cli_seed_${i}`,
+          name: `Seed ${i}`,
+          redirectUris: ['https://example.com/cb'],
+          grantTypes: ['authorization_code'],
+          createdAt: new Date(createdAt.getTime() + i),
+        })),
+      );
+    }
+
+    it('deletes the oldest unused client, however new, to register another', async () => {
+      await seedUnusedClients(new Date());
+      const added = await registerClient('One More');
+
+      expect(await ops.getOAuthClient(added.id)).not.toBeNull();
+      expect(await ops.getOAuthClient('cli_seed_0')).toBeNull();
+      expect(await rawDb.select().from(oauthClients)).toHaveLength(ops.MAX_UNUSED_OAUTH_CLIENTS);
+    });
+
+    it('never deletes a client that holds a token or a code', async () => {
+      await seedUnusedClients(new Date());
+      await ops.issueOAuthTokens({ clientId: 'cli_seed_0', resource: RESOURCE });
+      await createCode('cli_seed_1');
+
+      await registerClient('One More');
+      await registerClient('Two More');
+      await registerClient('Three More');
+
+      expect(await ops.getOAuthClient('cli_seed_0')).not.toBeNull();
+      expect(await ops.getOAuthClient('cli_seed_1')).not.toBeNull();
+      expect(await ops.getOAuthClient('cli_seed_2')).toBeNull();
+    });
+
+    it('passes over a client that another transaction holds', async () => {
+      await seedUnusedClients(new Date());
+      const holder = new Client({ connectionString: harness.databaseUrl() });
+      await holder.connect();
+      try {
+        await holder.query('begin');
+        await holder.query("select 1 from oauth_clients where id = 'cli_seed_0' for key share");
+
+        await registerClient('One More');
+
+        expect(await ops.getOAuthClient('cli_seed_0')).not.toBeNull();
+        expect(await ops.getOAuthClient('cli_seed_1')).toBeNull();
+      } finally {
+        await holder.end();
+      }
+    });
+  });
+
   describe('listOAuthClientsForOwner', () => {
     it('dedups multiple cli_ registrations under the same (case-insensitive) name into one group', async () => {
       // Since DCR dedup (oauth-dcr-dedup-and-cleanup slice), registerClient
@@ -749,33 +863,16 @@ describeIfPg('oauth core logic (integration)', () => {
       expect(groupAfter?.grantedAt.getTime()).toBe(registeredAt?.getTime());
     });
 
-    it('excludes non-expired-only count correctly when a token has expired', async () => {
-      const client = await registerClient('Claude');
-      const issued = await ops.issueOAuthTokens({ clientId: client.id, resource: RESOURCE });
-      const hash = createHash('sha256').update(issued.accessToken).digest('hex');
-      await rawDb
-        .update(accessTokens)
-        .set({ expiresAt: new Date(Date.now() - 1000) })
-        .where(eq(accessTokens.tokenHash, hash));
-
-      // Review fix M1: a group with zero active tokens is dropped entirely
-      // (consistent with revoke making an app disappear), so it no longer
-      // shows up in the list at all rather than appearing with a 0 count.
-      const groups = await ops.listOAuthClientsForOwner();
-      expect(groups.find((g) => g.clientName === 'Claude')).toBeUndefined();
-    });
-
-    it('hides an app whose only token has expired, but shows one with an active token (M1)', async () => {
+    it('hides an app whose tokens have all expired, but shows one with an active token (M1)', async () => {
       const expiredOnly = await registerClient('Expired App');
-      const issuedExpired = await ops.issueOAuthTokens({
+      await ops.issueOAuthTokens({
         clientId: expiredOnly.id,
         resource: RESOURCE,
       });
-      const expiredHash = createHash('sha256').update(issuedExpired.accessToken).digest('hex');
       await rawDb
         .update(accessTokens)
         .set({ expiresAt: new Date(Date.now() - 1000) })
-        .where(eq(accessTokens.tokenHash, expiredHash));
+        .where(eq(accessTokens.clientId, expiredOnly.id));
 
       const active = await registerClient('Active App');
       await ops.issueOAuthTokens({ clientId: active.id, resource: RESOURCE });
@@ -797,6 +894,142 @@ describeIfPg('oauth core logic (integration)', () => {
 
       const groups = await ops.listOAuthClientsForOwner();
       expect(groups.map((g) => g.clientName)).toEqual(['Newer App', 'Older App']);
+    });
+  });
+
+  describe('manual token list', () => {
+    it('neither lists nor revokes an OAuth row', async () => {
+      const client = await registerClient();
+      await ops.issueOAuthTokens({ clientId: client.id, resource: RESOURCE });
+      const { listAccessTokens, revokeAccessToken } = await import('./tokens.js');
+      const rows = await rawDb.select().from(accessTokens);
+
+      expect(await listAccessTokens()).toEqual([]);
+      expect(await revokeAccessToken(rows[0]?.id ?? '')).toBe(false);
+      expect(await rawDb.select().from(accessTokens)).toHaveLength(2);
+    });
+
+    it('lists an app that holds only a refresh token', async () => {
+      const client = await registerClient();
+      await ops.issueOAuthTokens({ clientId: client.id, resource: RESOURCE });
+      await rawDb
+        .update(accessTokens)
+        .set({ expiresAt: new Date(Date.now() - 1000) })
+        .where(eq(accessTokens.kind, 'oauth_access'));
+
+      const groups = await ops.listOAuthClientsForOwner();
+
+      expect(groups).toMatchObject([{ clientIds: [client.id], activeTokenCount: 0 }]);
+    });
+  });
+
+  /** Runs `revoke` while `grant` is paused inside its transaction, just before it stores tokens. */
+  async function revokeDuringGrant<T>(
+    grant: () => Promise<T>,
+    revoke: () => Promise<void>,
+  ): Promise<T> {
+    const gate = new Client({ connectionString: harness.databaseUrl() });
+    await gate.connect();
+    await gate.query('select pg_advisory_lock(918273)');
+    await rawDb.execute(sql`create function pause_token_insert() returns trigger language plpgsql as $$
+      begin perform pg_advisory_xact_lock(918273); return NEW; end $$`);
+    await rawDb.execute(sql`create trigger pause_token_insert before insert on access_tokens
+      for each row execute function pause_token_insert()`);
+    const waiting = async () => {
+      const result = await gate.query(
+        "select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'",
+      );
+      return result.rowCount ?? 0;
+    };
+    const operations: Promise<unknown>[] = [];
+    try {
+      const granting = grant();
+      operations.push(granting);
+      await vi.waitFor(async () => expect(await waiting()).toBe(1));
+      let revoked = false;
+      const revoking = revoke().then(() => {
+        revoked = true;
+      });
+      operations.push(revoking);
+      await vi.waitFor(async () => expect(revoked || (await waiting()) === 2).toBe(true));
+      await gate.query('select pg_advisory_unlock(918273)');
+      const [granted] = await Promise.all([granting, revoking]);
+      return granted;
+    } finally {
+      await gate.query('select pg_advisory_unlock_all()');
+      await Promise.allSettled(operations);
+      await rawDb.execute(sql`drop trigger pause_token_insert on access_tokens`);
+      await rawDb.execute(sql`drop function pause_token_insert()`);
+      await gate.end();
+    }
+  }
+
+  async function expectUnusable(clientId: string, tokens: OAuthOps.IssuedOAuthTokens) {
+    expect(await ops.authenticateOAuthToken(tokens.accessToken, RESOURCE)).toBe(false);
+    expect(
+      await ops.rotateRefreshToken({
+        refreshToken: tokens.refreshToken,
+        clientId,
+        resource: RESOURCE,
+      }),
+    ).toBeNull();
+  }
+
+  describe('revocation during a grant', () => {
+    const revocations = [
+      ['one client', (clientId: string) => ops.revokeOAuthClient(clientId)],
+      ['all clients', () => ops.revokeAllOAuthClients()],
+    ] as const;
+
+    it.each(revocations)('revoking %s ends the pair of an open rotation', async (_, revoke) => {
+      const client = await registerClient();
+      const issued = await ops.issueOAuthTokens({ clientId: client.id, resource: RESOURCE });
+
+      const rotated = await revokeDuringGrant(
+        () =>
+          ops.rotateRefreshToken({
+            refreshToken: issued.refreshToken,
+            clientId: client.id,
+            resource: RESOURCE,
+          }),
+        () => revoke(client.id),
+      );
+
+      if (!rotated) throw new Error('rotation was refused');
+      await expectUnusable(client.id, rotated);
+    });
+
+    it.each(revocations)(
+      'revoking %s ends the pair of an open code exchange',
+      async (_, revoke) => {
+        const client = await registerClient();
+        const code = await createCode(client.id);
+
+        const exchanged = await revokeDuringGrant(
+          () =>
+            ops.exchangeAuthCode({ code, clientId: client.id }, () => ({
+              ok: true,
+              resource: RESOURCE,
+            })),
+          () => revoke(client.id),
+        );
+
+        if (!exchanged?.ok) throw new Error('exchange was refused');
+        await expectUnusable(client.id, exchanged.tokens);
+      },
+    );
+
+    it.each(revocations)('revoking %s deletes pending codes', async (_, revoke) => {
+      const client = await registerClient();
+      const code = await createCode(client.id);
+
+      await revoke(client.id);
+
+      const exchanged = await ops.exchangeAuthCode({ code, clientId: client.id }, () => ({
+        ok: true,
+        resource: RESOURCE,
+      }));
+      expect(exchanged).toBeNull();
     });
   });
 
@@ -848,8 +1081,8 @@ describeIfPg('oauth core logic (integration)', () => {
       expect(await ops.authenticateOAuthToken(chatgptIssued.accessToken, RESOURCE)).toBe(false);
 
       const remaining = await rawDb.select().from(accessTokens);
-      expect(remaining).toHaveLength(1);
-      expect(remaining[0]?.kind).toBe('bearer');
+      const live = remaining.filter((row) => !row.expiresAt || row.expiresAt > new Date());
+      expect(live.map((row) => row.kind)).toEqual(['bearer']);
     });
   });
 
@@ -900,7 +1133,8 @@ describeIfPg('oauth core logic (integration)', () => {
       const live = await ops.issueOAuthTokens({ clientId: other.id, resource: RESOURCE });
 
       const counts = await ops.cleanupExpiredOAuth();
-      expect(counts.tokens).toBe(2);
+      // The newest row of the expired client stays as its last-token record.
+      expect(counts.tokens).toBe(1);
 
       expect(await ops.authenticateOAuthToken(expiring.accessToken, RESOURCE)).toBe(false);
       expect(await ops.authenticateOAuthToken(live.accessToken, RESOURCE)).toBe(true);
@@ -953,17 +1187,40 @@ describeIfPg('oauth core logic (integration)', () => {
       expect(replay?.accessToken).toBe(rotated?.accessToken);
     });
 
-    it('removes an orphaned client (zero remaining tokens/codes) after its tokens expire', async () => {
+    it('keeps an expired client for 90 days after its last token, then removes it', async () => {
       const client = await registerClient('Orphan-to-be');
       await ops.issueOAuthTokens({ clientId: client.id, resource: RESOURCE });
       await forceExpired(client.id, 'oauth_access');
       await forceExpired(client.id, 'oauth_refresh');
 
-      const counts = await ops.cleanupExpiredOAuth();
-      expect(counts.tokens).toBe(2);
-      expect(counts.clients).toBe(1);
+      await rawDb
+        .update(oauthClients)
+        .set({ createdAt: new Date(Date.now() - 200 * 24 * 60 * 60 * 1000) });
+      await ops.cleanupExpiredOAuth();
+      expect(await ops.getOAuthClient(client.id)).not.toBeNull();
 
+      await ageEverything();
+      const counts = await ops.cleanupExpiredOAuth();
+      expect(counts.clients).toBe(1);
       expect(await ops.getOAuthClient(client.id)).toBeNull();
+    });
+
+    it('keeps a revoked client that registered long ago but had a recent token', async () => {
+      const client = await registerClient('Revoked');
+      await rawDb
+        .update(oauthClients)
+        .set({ createdAt: new Date(Date.now() - 200 * 24 * 60 * 60 * 1000) });
+      await ops.issueOAuthTokens({ clientId: client.id, resource: RESOURCE });
+      await ops.revokeOAuthClient(client.id);
+      await ops.cleanupExpiredOAuth();
+
+      expect(await ops.getOAuthClient(client.id)).not.toBeNull();
+    });
+
+    it('keeps a new client that never got a token', async () => {
+      const client = await registerClient('Fresh');
+      await ops.cleanupExpiredOAuth();
+      expect(await ops.getOAuthClient(client.id)).not.toBeNull();
     });
 
     it('does NOT remove a client that still has a live (unexpired) token', async () => {
@@ -1004,6 +1261,7 @@ describeIfPg('oauth core logic (integration)', () => {
         .update(oauthCodes)
         .set({ expiresAt: new Date(Date.now() - 1000) })
         .where(eq(oauthCodes.code, code));
+      await ageEverything();
 
       const counts = await ops.cleanupExpiredOAuth();
       expect(counts.codes).toBe(1);
@@ -1027,6 +1285,7 @@ describeIfPg('oauth core logic (integration)', () => {
 
       // The original client has a live token; the duplicate has none at all.
       await ops.issueOAuthTokens({ clientId: client.id, resource: RESOURCE });
+      await ageEverything();
 
       const counts = await ops.cleanupExpiredOAuth();
       // The duplicate has zero references from the start — it's orphaned

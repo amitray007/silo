@@ -1,3 +1,4 @@
+import { InvalidUrlError } from './canonicalize.js';
 import { type EnrichOptions, requestEnrich } from './enrichment.js';
 import { FeedPostNotEditableError } from './library-write.js';
 import {
@@ -5,6 +6,7 @@ import {
   type CreateLinkInput,
   createLink,
   getDetailsByIds,
+  getRawById,
   type Link,
   type LinkDetail,
   removeTag,
@@ -91,24 +93,20 @@ async function runBulk<T>(
   return results;
 }
 
-/**
- * Variant of `runBulk` for a VOID single op with no explicit not-found RETURN
- * value of its own (`addTag`/`removeTag` return `void`, not a discriminated
- * result): every item reports `ok: true` unless `op` itself throws, in which
- * case the error is caught per-item and reported as `ok: false` rather than
- * aborting the batch. Shared by `addTagMany`/`removeTagMany` so the two don't
- * hand-duplicate the identical try/catch shape (jscpd).
- *
- * Note the two ops differ on WHAT throws: `addTag` throws for a genuinely
- * nonexistent `linkId` (the `link_tags` insert violates its `links` FK — see
- * `addTagWith`), so a bulk-add against an unknown id correctly reports
- * `ok: false`. `removeTag` never throws for an unknown id/tag (it's a
- * find-then-maybe-delete with no FK on the delete side — see its doc
- * comment), so a bulk-remove against an unknown id reports `ok: true` as a
- * harmless no-op. Both behaviors are inherited as-is from the single-id ops;
- * this driver doesn't paper over the difference.
- */
-async function runVoidBulk(
+/** Logs the real error and returns a fixed reason, so database error text never reaches a caller. */
+function failureReason(error: unknown): string {
+  if (error instanceof FeedPostNotEditableError) return error.code;
+  console.error('[silo/core] bulk operation failed:', error);
+  return 'operation failed';
+}
+
+/** PostgreSQL accepts case differences, braces and omitted UUID hyphens. */
+function compactId(id: string): string {
+  return id.replaceAll(/[{}-]/g, '').toLowerCase();
+}
+
+/** A tag write over many links; it applies to live library links only. */
+async function runTagBulk(
   ids: ReadonlyArray<string>,
   op: (id: string) => Promise<void>,
 ): Promise<BulkItemResult[]> {
@@ -116,47 +114,33 @@ async function runVoidBulk(
   const results: BulkItemResult[] = [];
   for (const id of ids) {
     try {
+      if (!/^[0-9a-f]{32}$/.test(compactId(id)) || !(await getRawById(id))) {
+        results.push({ id, ok: false, reason: 'not found or trashed' });
+        continue;
+      }
       await op(id);
       results.push({ id, ok: true });
     } catch (error) {
-      results.push({
-        id,
-        ok: false,
-        reason: error instanceof Error ? error.message : String(error),
-      });
+      results.push({ id, ok: false, reason: failureReason(error) });
     }
   }
   return results;
 }
 
-/**
- * Tag many links with ONE tag name, sequentially. `addTag` is idempotent for
- * an id that DOES exist (re-adding the same tag is a harmless no-op), but
- * throws for a genuinely nonexistent `linkId` (the `link_tags` insert
- * violates its FK to `links`) — that throw is caught and reported as
- * `ok: false, reason: <FK violation message>` per item, never aborting the
- * rest of the batch.
- *
- * Empty `ids` returns `[]` without touching the DB.
- */
+/** Tag many live links with one tag name. Empty `ids` returns `[]` without touching the DB. */
 export async function addTagMany(
   ids: ReadonlyArray<string>,
   tagName: string,
 ): Promise<BulkItemResult[]> {
-  return runVoidBulk(ids, (id) => addTag(id, tagName));
+  return runTagBulk(ids, (id) => addTag(id, tagName));
 }
 
-/**
- * Unlink ONE tag name from many links, sequentially. Same no-throw,
- * no-not-found-signal shape as `removeTag` itself (a link/tag that doesn't
- * exist, or doesn't carry the tag, is a harmless no-op) — every item reports
- * `ok: true` unless the underlying call throws.
- */
+/** Unlink one tag name from many live links. A link without the tag is a harmless no-op. */
 export async function removeTagMany(
   ids: ReadonlyArray<string>,
   tagName: string,
 ): Promise<BulkItemResult[]> {
-  return runVoidBulk(ids, (id) => removeTag(id, tagName));
+  return runTagBulk(ids, (id) => removeTag(id, tagName));
 }
 
 /**
@@ -252,10 +236,7 @@ export async function getByIds(ids: ReadonlyArray<string>): Promise<BulkGetResul
   const byUuid = new Map([...details.values()].map((link) => [link.id.replaceAll('-', ''), link]));
   return ids.map((id) => ({
     id,
-    // PostgreSQL accepts case differences, braces and omitted UUID hyphens.
-    link:
-      byUuid.get(id.replaceAll('-', '').replaceAll('{', '').replaceAll('}', '').toLowerCase()) ??
-      null,
+    link: byUuid.get(compactId(id)) ?? null,
   }));
 }
 
@@ -308,11 +289,8 @@ export async function captureMany(
       const created = await createLink(input);
       results.push({ url: input.url, ok: true, id: created.id, deduped });
     } catch (error) {
-      results.push({
-        url: input.url,
-        ok: false,
-        reason: error instanceof Error ? error.message : String(error),
-      });
+      const reason = error instanceof InvalidUrlError ? 'invalid_url' : failureReason(error);
+      results.push({ url: input.url, ok: false, reason });
     }
   }
   return results;

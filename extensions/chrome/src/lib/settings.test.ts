@@ -15,4 +15,9 @@ describe('settings', () => {
     await saveSettings({ baseUrl: '   ', token: '' });
     expect((await getSettings()).baseUrl).toBe(DEFAULT_BASE_URL);
   });
+
+  it('drops trailing slashes from the stored base URL', async () => {
+    await saveSettings({ baseUrl: 'https://silo.example.com//', token: '' });
+    expect((await getSettings()).baseUrl).toBe('https://silo.example.com');
+  });
 });

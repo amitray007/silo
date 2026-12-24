@@ -1,6 +1,6 @@
 import type * as CoreOps from '@silo/core';
 import { postgresReachable } from '@silo/db/test-support/disposable-database';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { setupPgHarness } from '../test-support/pg-harness.js';
 
 /**
@@ -77,5 +77,16 @@ describeIfPg('GET /api/counts (integration)', () => {
     const { core } = harness.mod();
     const { purgeWindowDays } = await getCounts();
     expect(purgeWindowDays).toBe(core.PURGE_WINDOW_DAYS);
+  });
+
+  it('purgeWindowDays follows the Trash setting, and the env override wins', async () => {
+    const { core } = harness.mod();
+    await core.updateSettings({ trashPurgeDays: 90 });
+    expect((await getCounts()).purgeWindowDays).toBe(90);
+    vi.stubEnv('SILO_TRASH_PURGE_DAYS', '12');
+    expect((await getCounts()).purgeWindowDays).toBe(12);
+    vi.stubEnv('SILO_TRASH_PURGE_DAYS', '0');
+    expect((await getCounts()).purgeWindowDays).toBe(90);
+    vi.unstubAllEnvs();
   });
 });

@@ -619,3 +619,74 @@ it('removes a rejected Gateway chat effort before retrying the stream', async ()
   expect(doStream.mock.calls[0]?.[0].reasoning).toBe('high');
   expect(doStream.mock.calls[1]?.[0].reasoning).toBeUndefined();
 });
+
+describe('a refused `none` effort', () => {
+  const refusal = () =>
+    apiError(400, "disabling thinking (reasoning_effort='none') is not supported");
+  const done = () => ({
+    stream: new ReadableStream({
+      start(controller) {
+        controller.close();
+      },
+    }),
+  });
+  const fireworks = (id: string) => ({
+    ...credential,
+    kind: 'fireworks' as const,
+    model: { ...credential.model, id, reasoning: { type: 'fireworks' as const } },
+  });
+  /** Refuses the first calls in turn, and records the effort each call was sent with. */
+  function provider(...refusals: Error[]) {
+    const sent: unknown[] = [];
+    const model = new MockLanguageModelV4({
+      doStream: async (params) => {
+        sent.push(params.providerOptions?.fireworks?.reasoningEffort);
+        const error = refusals.shift();
+        if (error) throw error;
+        return done();
+      },
+    });
+    return { model, sent };
+  }
+
+  it('uses low for Off and keeps the chosen effort for later turns', async () => {
+    const chosen = fireworks('refuses-none');
+    const { model, sent } = provider(refusal());
+    const wrapped = chatStreamingModel(model, chosen, 'off');
+    await wrapped.doStream({ prompt: [] });
+    // A later step of the same turn goes straight to the accepted effort.
+    await wrapped.doStream({ prompt: [] });
+    expect(sent).toEqual(['none', 'low', 'low']);
+    expect(
+      chatModelSettings(chosen, { thinking: 'high' }).providerOptions?.fireworks?.reasoningEffort,
+    ).toBe('high');
+  });
+
+  it('sends no setting when the lowest effort is refused too', async () => {
+    const { model, sent } = provider(refusal(), apiError(400, 'reasoning_effort is not supported'));
+    await chatStreamingModel(model, fireworks('refuses-all'), 'off').doStream({ prompt: [] });
+    expect(sent).toEqual(['none', 'low', undefined]);
+  });
+
+  it('moves background work to the lowest supported effort', async () => {
+    const chosen = {
+      ...credential,
+      kind: 'gateway' as const,
+      model: {
+        ...credential.model,
+        id: 'gateway-refuses-none',
+        reasoning: {
+          type: 'gateway' as const,
+          effort: 'none' as const,
+          efforts: ['high' as const, 'none' as const, 'medium' as const],
+        },
+      },
+    };
+    const sent: unknown[] = [];
+    await withModelSettings(chosen, 5000, async (settings) => {
+      sent.push(settings.reasoning);
+      if (sent.length === 1) throw apiError(400, 'Unsupported reasoning');
+    });
+    expect(sent).toEqual(['none', 'medium']);
+  });
+});

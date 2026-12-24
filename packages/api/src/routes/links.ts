@@ -225,13 +225,7 @@ export function registerLinksRoutes(app: Hono): void {
     if (query.status !== undefined) filter.status = query.status;
 
     if (query.count_only) {
-      // `countLinks` has no `status` filter (counts are always over live
-      // links — see its doc comment), so `status` is dropped from the count
-      // path the same way `list_links`'s MCP `count_only` mode does
-      // (`buildCountFilter` in `list-links.ts`).
-      const countFilter = buildMechanicalFilter<CountFilter>(query);
-      if (query.tag !== undefined) countFilter.tag = query.tag;
-      const counts = await countLinks(countFilter);
+      const counts = await countLinks(filter);
       return c.json(counts);
     }
 

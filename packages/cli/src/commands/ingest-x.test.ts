@@ -1,8 +1,9 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Client, ClientError } from '../client.js';
+import { seenSetPath } from '../ingest/state.js';
 import type { CaptureResponse } from '../types.js';
 import { runIngestX } from './ingest-x.js';
 
@@ -41,6 +42,7 @@ describe('runIngestX', () => {
     else process.env.FT_DATA_DIR = originalFtDataDir;
     if (originalXdg === undefined) delete process.env.XDG_CONFIG_HOME;
     else process.env.XDG_CONFIG_HOME = originalXdg;
+    process.exitCode = 0;
     await rm(ftDir, { recursive: true, force: true });
     await rm(configDir, { recursive: true, force: true });
     vi.restoreAllMocks();
@@ -60,6 +62,7 @@ describe('runIngestX', () => {
     expect(client.ingest).not.toHaveBeenCalled();
     const printed = errorSpy.mock.calls.map((c: unknown[]) => c.join(' ')).join('\n');
     expect(printed).toContain('run `ft sync` first');
+    expect(process.exitCode).toBe(1);
   });
 
   it('sends new bookmarks and marks them seen', async () => {
@@ -295,5 +298,46 @@ describe('runIngestX', () => {
     ingest.mockClear();
     await runIngestX(client, { dryRun: false, json: false, hasToken: true, resend: false });
     expect(ingest).not.toHaveBeenCalled();
+  });
+
+  it('exits 1 and prints the first error when any send fails', async () => {
+    await writeBookmarksFile([bookmarkLine('1'), bookmarkLine('2')]);
+    const ingest = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('disk full'))
+      .mockResolvedValue({ link: { id: 'x' }, deduped: false } as unknown as CaptureResponse);
+    const client = { ingest } as unknown as Client;
+
+    await runIngestX(client, { dryRun: false, json: true, hasToken: true, resend: false });
+
+    expect(process.exitCode).toBe(1);
+    expect(errorSpy.mock.calls.join('\n')).toContain('disk full');
+  });
+
+  it('stops sending after a 401', async () => {
+    await writeBookmarksFile(Array.from({ length: 60 }, (_, i) => bookmarkLine(String(i))));
+    const ingest = vi.fn().mockRejectedValue(new ClientError(401, 'unauthorized', 'nope'));
+    const client = { ingest } as unknown as Client;
+
+    await runIngestX(client, { dryRun: false, json: true, hasToken: true, resend: false });
+
+    expect(ingest.mock.calls.length).toBeLessThanOrEqual(8);
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('saves the seen-set after every 25 results, before the run ends', async () => {
+    await writeBookmarksFile(Array.from({ length: 26 }, (_, i) => bookmarkLine(String(i))));
+    let savedBeforeLast: string[] = [];
+    const ingest = vi.fn().mockImplementation(async () => {
+      if (ingest.mock.calls.length === 26) {
+        savedBeforeLast = JSON.parse(await readFile(seenSetPath('x'), 'utf8'));
+      }
+      return { link: { id: 'x' }, deduped: false };
+    });
+    const client = { ingest } as unknown as Client;
+
+    await runIngestX(client, { dryRun: false, json: true, hasToken: true, resend: false });
+
+    expect(savedBeforeLast).toHaveLength(25);
   });
 });

@@ -48,11 +48,12 @@ export function registerExportLinks(server: McpServer): void {
       title: 'Export links',
       description:
         'Export the FULL library as a single snapshot, in `json` (default), ' +
-        '`yaml`, or `csv`. JSON and YAML are lossless full backups — every ' +
-        'link, including its nested `sourceData` and full `extractedText`. ' +
+        '`yaml`, or `csv`. JSON and YAML cover links, tags, notes, highlights ' +
+        'and reading positions, including `sourceData` and `extractedText`. ' +
+        'They leave out feeds, chats, settings, Trash and saved article pages. ' +
         'CSV is a flat, partial view: one row per link with only the ' +
         'top-level fields (no `sourceData`, no `extractedText`) — use it for ' +
-        'a spreadsheet-friendly list, not a full backup. The output can be ' +
+        'a spreadsheet-friendly list, not a backup. The output can be ' +
         'LARGE — this is intentional. Unlike `list_links`/`search_links`, ' +
         'this tool is not paginated or summarized: it is meant to be ' +
         'ingested by the agent as a whole-library snapshot in one call, e.g. ' +
@@ -62,9 +63,8 @@ export function registerExportLinks(server: McpServer): void {
           .enum(['json', 'yaml', 'csv'])
           .optional()
           .describe(
-            'Export format — json (default) and yaml are lossless full ' +
-              'backups (include sourceData + extractedText); csv is a flat ' +
-              'partial view.',
+            'Export format — json (default) and yaml include sourceData ' +
+              'and extractedText; csv is a flat partial view.',
           ),
       },
       outputSchema: exportLinksOutputShape,

@@ -1,6 +1,5 @@
 import { db, links } from '@silo/db';
 import { and, eq, sql } from 'drizzle-orm';
-import { ENRICH_ATTEMPT_CAP } from './enrichment.js';
 
 /**
  * Options for `findStrandedEnriching`.
@@ -30,9 +29,10 @@ export type FindStrandedEnrichingOptions = {
 const DEFAULT_STALE_MINUTES = 15;
 const DEFAULT_LIMIT = 100;
 
-/** A stranded link's id, for the caller to re-enqueue (via `requestRetry` + the enqueue seam). */
+/** A stranded link, for the caller to re-enqueue or, at the attempt cap, give up on. */
 export type StrandedLink = {
   id: string;
+  attempts: number;
 };
 
 /**
@@ -62,11 +62,6 @@ export type StrandedLink = {
  * that returns trashed ids in the first place is a footgun this avoids at
  * the source).
  *
- * Also excludes rows at/past `ENRICH_ATTEMPT_CAP` (plan R4, U3): a link that
- * has failed `ENRICH_ATTEMPT_CAP` times isn't "stranded" anymore in the
- * re-kick sense — the worker gives up on it via `settleGiveUp` instead, and
- * re-including it here would just re-enqueue a job that re-fails forever.
- *
  * Ordered oldest-`updated_at`-first so, under the `limit` bound, the most
  * badly-stranded links are the ones re-kicked first across repeated sweep
  * ticks.
@@ -93,17 +88,16 @@ export async function findStrandedEnriching(
   // trivially testable by inserting rows at exact offsets from `Date.now()`.
   const cutoff = new Date(Date.now() - staleMinutes * 60 * 1000);
 
-  const rows = await db.execute<{ id: string }>(sql`
-    select id from ${links}
+  const rows = await db.execute<StrandedLink>(sql`
+    select id, ${links.enrichAttempts} as attempts from ${links}
     where ${links.captureStatus} = 'enriching'
       and ${links.deletedAt} is null
       and ${links.updatedAt} < ${cutoff}
-      and ${links.enrichAttempts} < ${ENRICH_ATTEMPT_CAP}
     order by ${links.updatedAt} asc
     limit ${limit}
   `);
 
-  return rows.rows.map((row) => ({ id: row.id }));
+  return rows.rows;
 }
 
 /**

@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import type { ObservedReader } from '@silo/core';
+import type { ObservedReader, SourceData } from '@silo/core';
 import { runMigrations } from '@silo/db/migrate';
 import {
   createDisposableDatabase,
@@ -462,7 +462,7 @@ describeIfPg('enrichLink (integration)', () => {
     }
   });
 
-  it('a missing feed post settles into its own trash without leaking into library trash', async () => {
+  it('keeps a feed post whose page is not live yet and records it as bare', async () => {
     const result = await pool.query<{ id: string }>(
       "insert into feeds (feed_url, title, format, next_poll_at) values ('https://example.com/missing-post-feed', 'Publisher', 'rss', now()) returning id",
     );
@@ -477,12 +477,21 @@ describeIfPg('enrichLink (integration)', () => {
       post.id,
       stubDeps({ ok: false, reason: 'not-found', detail: '404' }),
     );
-    expect(await core.getById(post.id)).toBeNull();
-    expect(
-      (await pool.query('select deleted_at from links where id = $1', [post.id])).rows[0]
-        ?.deleted_at,
-    ).not.toBeNull();
-    expect((await core.listTrash()).links.map((row) => row.id)).not.toContain(post.id);
+    expect(await core.getById(post.id)).toMatchObject({ deletedAt: null, captureStatus: 'bare' });
+  });
+
+  it.each([
+    ['extracted text', "update links set extracted_text = 'Saved article' where id = $1"],
+    ['notes', "update links set notes = 'Read this' where id = $1"],
+    [
+      'highlights',
+      "insert into highlights (link_id, quote, color, start_offset) values ($1, 'q', 'yellow', 0)",
+    ],
+  ])('keeps a dead link that has %s', async (what, seed) => {
+    const id = await newLink(`https://example.com/dead-${what.replace(' ', '-')}`);
+    await pool.query(seed, [id]);
+    await enrichMod.enrichLink(id, stubDeps({ ok: false, reason: 'not-found', detail: '404' }));
+    expect(await core.getById(id)).toMatchObject({ deletedAt: null, captureStatus: 'bare' });
   });
 
   async function newLink(url: string): Promise<string> {
@@ -1246,6 +1255,92 @@ describeIfPg('enrichLink (integration)', () => {
       });
       const link = await core.getById(id);
       expect(link?.imageUrl).toBe('https://example.com/og.png');
+    });
+  });
+
+  describe('re-enrich with a poorer source answer', () => {
+    const post = {
+      kind: 'twitter' as const,
+      text: 'the saved post',
+      authorHandle: 'someone',
+      authorName: 'Someone',
+      likes: 1,
+      reposts: 0,
+      replies: 0,
+      quotes: 0,
+      bookmarks: 0,
+    };
+    const thread = {
+      threadBefore: [{ id: '1', text: 'opening post' }],
+      threadAfter: [{ id: '3', text: 'closing post' }],
+    };
+
+    async function enrichTwice(url: string, first: SourceData, second: SourceData) {
+      const id = await newLink(url);
+      const ok: SafeFetchResult = {
+        ok: true,
+        html: '<html></html>',
+        contentType: 'text/html',
+        finalUrl: url,
+        status: 200,
+      };
+      for (const source of [first, second]) {
+        await enrichMod.enrichLink(id, {
+          ...stubDeps(ok, { status: 'partial' }),
+          enrichSource: () => Promise.resolve(source),
+        });
+      }
+      return core.getById(id);
+    }
+
+    it('keeps the stored X thread when the new answer has none', async () => {
+      const link = await enrichTwice(
+        'https://x.com/someone/status/901',
+        { ...post, ...thread },
+        { ...post, likes: 2 },
+      );
+      expect(link?.sourceData).toEqual({ ...post, ...thread, likes: 2 });
+      expect(link?.extractedText).toBe('the saved post\n\nopening post\n\nclosing post');
+    });
+
+    it('replaces the stored X thread when the new answer has one', async () => {
+      const next = { ...post, threadAfter: [{ id: '4', text: 'a later post' }] };
+      const link = await enrichTwice(
+        'https://x.com/someone/status/902',
+        { ...post, ...thread },
+        next,
+      );
+      expect(link?.sourceData).toEqual(next);
+    });
+
+    it('does not give the stored X thread to a different text', async () => {
+      const edited = { ...post, text: 'an edited post' };
+      const link = await enrichTwice(
+        'https://x.com/someone/status/903',
+        { ...post, ...thread },
+        edited,
+      );
+      expect(link?.sourceData).toEqual(edited);
+    });
+
+    it('keeps YouTube fields the new answer lacks and updates the ones it has', async () => {
+      const video = {
+        kind: 'youtube' as const,
+        videoId: 'dQw4w9WgXcQ',
+        channel: 'Channel',
+        thumbnailUrl: 'https://img.youtube.com/vi/dQw4w9WgXcQ/hqdefault.jpg',
+      };
+      const link = await enrichTwice(
+        'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        { ...video, duration: 212, views: 10 },
+        { ...video, channel: 'Renamed', views: 20, duration: undefined },
+      );
+      expect(link?.sourceData).toEqual({
+        ...video,
+        channel: 'Renamed',
+        duration: 212,
+        views: 20,
+      });
     });
   });
 

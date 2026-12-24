@@ -57,11 +57,9 @@ export const accessTokens = pgTable('access_tokens', {
    * narrow exception to the table's "hashes only" posture: the raw values
    * exist in plaintext here for at most `GRACE_MS`, for a single
    * already-in-flight successor pair the client already holds in plaintext
-   * itself. Both columns are cleared back to null the moment the grace
-   * window is exceeded (checked, never proactively swept) or once the
-   * successor itself completes its own rotation. Null for every other row
-   * (`bearer`, `oauth_access`, and any `oauth_refresh` row outside its grace
-   * window).
+   * itself. Both columns are cleared once the grace window ends, by the next
+   * rotation or the periodic sweep (`clearExpiredSuccessors`). Null for every
+   * other row.
    */
   successorAccessToken: text('successor_access_token'),
   /** Paired with `successorAccessToken` — see its doc comment for the 60s time-box. */

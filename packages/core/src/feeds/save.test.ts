@@ -56,6 +56,7 @@ describe('Save to Home on real Postgres', () => {
       'title',
       'title_source',
       'description',
+      'description_source',
       'image_url',
       'site_name',
       'extracted_text',
@@ -126,6 +127,23 @@ describe('Save to Home on real Postgres', () => {
     expect(await core.getById(row.id)).toMatchObject({ savedLinkId: id });
     expect(await core.getById(id)).toMatchObject({ captureStatus: 'full' });
   });
+  it('keeps an edited description when a feed post revives the Home link', async () => {
+    const core = h.mod();
+    const row = await post();
+    const pond = await core.createLink({ url: row.url, sourceKind: 'link' });
+    await core.editLink(pond.id, { description: 'My words' });
+    await core.softDelete(pond.id);
+    await h.rawDb().execute(sql`update links set description = 'Feed text' where id = ${row.id}`);
+    expect(await core.saveFeedPost(row.feedId ?? '', row.id)).toEqual({
+      id: pond.id,
+      outcome: 'revived',
+    });
+    expect(await core.getById(pond.id)).toMatchObject({
+      description: 'My words',
+      descriptionSource: 'user',
+    });
+  });
+
   it('keeps an owner-renamed title when a feed post revives the Home link', async () => {
     const core = h.mod();
     const row = await post();
@@ -372,5 +390,91 @@ describe('Save to Home on real Postgres', () => {
     expect(await core.saveFeedPost(row.feedId ?? '', randomUUID())).toEqual({ error: 'not_found' });
     expect(await core.saveFeedPost(row.feedId ?? '', pond.id)).toEqual({ error: 'not_feed_post' });
     expect(await core.saveFeedPost(randomUUID(), row.id)).toEqual({ error: 'not_found' });
+  });
+});
+
+describe('Entries that differ only by fragment on real Postgres', () => {
+  const page = () => `https://example.com/changelog-${randomUUID()}`;
+
+  async function subscribe(entries: { url: string; id?: string }[]) {
+    const core = h.mod();
+    const resolved = {
+      feedUrl: `https://example.com/${randomUUID()}.rss`,
+      siteUrl: 'https://example.com',
+      title: 'Changelog',
+      format: 'rss' as const,
+      entries,
+      intervalSeconds: 3600,
+    };
+    core.setFeedResolver(async () => resolved);
+    const result = await core.subscribeFeed({ url: 'https://example.com', syncRecents: true });
+    if ('error' in result) throw new Error(result.error);
+    const feedId = result.feed.id;
+    const posts = async () => (await core.listFeedPosts(feedId)).links;
+    return { feedId, resolved, posts };
+  }
+  const entriesOf = (url: string) =>
+    ['a', 'b'].map((part) => ({ url: `${url}#${part}`, id: `${url}#${part}` }));
+
+  it('shows every entry with a publisher id and saves each one separately', async () => {
+    const core = h.mod();
+    const url = page();
+    const { feedId, posts } = await subscribe(entriesOf(url));
+    const [first, second] = await posts();
+    if (!first || !second) throw new Error('missing posts');
+
+    const saved = savedId(await core.saveFeedPost(feedId, first.id));
+    expect(await core.saveFeedPost(feedId, second.id)).toMatchObject({ outcome: 'created' });
+
+    expect(await core.findSavedUrls([first.url, `${url}#c`])).toEqual([first.url]);
+    expect((await core.findByCanonicalUrl(first.url))?.id).toBe(saved);
+    expect((await core.createLink({ url: first.url, sourceKind: 'link' })).id).toBe(saved);
+  });
+
+  it('matches a Home copy stored without the fragment only for that exact address', async () => {
+    const core = h.mod();
+    const url = page();
+    const home = await core.createLink({ url: `${url}#a`, sourceKind: 'link' });
+    const { feedId, posts } = await subscribe(entriesOf(url));
+    const byUrl = new Map((await posts()).map((post) => [post.url, post.id]));
+
+    expect(await core.saveFeedPost(feedId, byUrl.get(`${url}#a`) ?? '')).toEqual({
+      id: home.id,
+      outcome: 'existing',
+    });
+    expect(await core.saveFeedPost(feedId, byUrl.get(`${url}#b`) ?? '')).toMatchObject({
+      outcome: 'created',
+    });
+  });
+
+  it('treats the fragment of a lone entry as a marker on its page', async () => {
+    const core = h.mod();
+    const inLibrary = page();
+    const home = await core.createLink({ url: `${inLibrary}/`, sourceKind: 'link' });
+    const first = await subscribe([{ url: `${inLibrary}/#atom-everything`, id: 'one' }]);
+    const [known] = await first.posts();
+    expect(await core.saveFeedPost(first.feedId, known?.id ?? '')).toEqual({
+      id: home.id,
+      outcome: 'existing',
+    });
+
+    const unsaved = page();
+    const second = await subscribe([{ url: `${unsaved}/#atom-everything`, id: 'one' }]);
+    const [fresh] = await second.posts();
+    const id = savedId(await core.saveFeedPost(second.feedId, fresh?.id ?? ''));
+    expect((await core.createLink({ url: `${unsaved}/`, sourceKind: 'link' })).id).toBe(id);
+  });
+
+  it('does not duplicate a post already stored without its fragment on the next poll', async () => {
+    const url = page();
+    const [entry] = entriesOf(url);
+    if (!entry) throw new Error('missing entry');
+    const { feedId, resolved, posts } = await subscribe([entry]);
+    await h.rawDb().execute(sql`update links set canonical_url = ${url} where feed_id = ${feedId}`);
+
+    await h.rawDb().execute(sql`update feeds set next_poll_at = now() where id = ${feedId}`);
+    await h.mod().pollFeed(feedId, async () => ({ kind: 'modified', feed: resolved }));
+
+    expect(await posts()).toHaveLength(1);
   });
 });

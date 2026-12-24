@@ -356,22 +356,25 @@ describeMcpTool(
       expect(typeof first?.snippet === 'string' || first?.snippet === null).toBe(true);
     });
 
-    it('count_only: true returns total + bySource + topTags, no rows, no `status` leakage into the count', async () => {
+    it('count_only: true returns total + bySource + topTags, no rows, honouring `status`', async () => {
       const { core, client } = getContext();
       const a = await core.createLink({
         url: 'https://example.com/list-count-only-a',
         sourceKind: 'link',
         tags: ['listcountonlyterm'],
       });
-      const b = await core.createLink({
+      await core.createLink({
         url: 'https://github.com/listcountonly/repo',
         sourceKind: 'github',
         tags: ['listcountonlyterm'],
       });
-      // Ensure both are counted regardless of capture status (countLinks has
-      // no status filter — see buildCountFilter's doc comment).
-      void a;
-      void b;
+      await core.recordEnrichment(a.id, { status: 'full' });
+
+      const full = await client.callTool({
+        name: 'list_links',
+        arguments: { tags: ['listcountonlyterm'], status: 'full', count_only: true },
+      });
+      expect(full.structuredContent).toMatchObject({ total: 1, bySource: { link: 1 } });
 
       const result = await client.callTool({
         name: 'list_links',

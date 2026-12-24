@@ -37,11 +37,7 @@ export function LinkRow({ link }: { link: LinkJson }) {
     <ListRow
       link={link}
       busy={trash.isPending || triage.isPending || save.isPending}
-      error={
-        save.error?.message ??
-        triage.error?.message ??
-        (trash.isError ? "Couldn't move this link to trash. Try again." : undefined)
-      }
+      error={save.error?.message ?? triage.error?.message}
       onSave={() => {
         if (link.feedId) save.mutate({ feedId: link.feedId, postId: link.id });
       }}

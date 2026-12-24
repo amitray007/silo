@@ -861,6 +861,29 @@ describeIfPg('enrichment operations (integration)', () => {
       expect(result?.enrichFloorStatus).toBeNull();
     });
 
+    it('keeps a full floor for the successor when a newer request is pending', async () => {
+      const id = await fullLink('floor-resave');
+      const [startedSeq] = (
+        await rawDb.execute<{ enrich_request_seq: number }>(
+          sql`select enrich_request_seq from links where id = ${id}`,
+        )
+      ).rows.map((row) => Number(row.enrich_request_seq));
+      await rawDb.execute(
+        sql`update links set enrich_request_seq = enrich_request_seq + 1 where id = ${id}`,
+      );
+      await enrichmentOps.recordEnrichment(
+        id,
+        { status: 'bare' },
+        { startedSeq: startedSeq ?? 0, startedFields: null },
+      );
+      expect(await floorOf(id)).toEqual({
+        capture_status: 'enriching',
+        enrich_floor_status: 'full',
+      });
+      const settled = await enrichmentOps.recordEnrichment(id, { status: 'bare' });
+      expect(settled?.captureStatus).toBe('full');
+    });
+
     it('settleGiveUp clears the floor', async () => {
       const link = await linksOps.createLink({
         url: 'https://ex.com/floor-settle',
@@ -885,6 +908,28 @@ describeIfPg('enrichment operations (integration)', () => {
       await enrichmentOps.requestEnrich(link.id);
       expect(await enrichmentOps.settleGiveUp(link.id)).toBeNull();
       expect((await linksOps.getById(link.id))?.captureStatus).toBe('enriching');
+    });
+  });
+
+  describe('NUL characters', () => {
+    it('are removed from every captured string before the write', async () => {
+      const link = await linksOps.createLink({ url: 'https://ex.com/nul', sourceKind: 'link' });
+      const updated = await enrichmentOps.recordEnrichment(link.id, {
+        title: 'Ti\0tle',
+        text: 'Bo\0dy',
+        status: 'partial',
+        sourceData: {
+          kind: 'youtube',
+          channel: 'Chan\0nel',
+          keywords: ['a\0b'],
+          thumbnailUrl: 'https://img.test/a.jpg',
+        },
+      });
+      expect(updated).toMatchObject({
+        title: 'Title',
+        extractedText: 'Body',
+        sourceData: { channel: 'Channel', keywords: ['ab'] },
+      });
     });
   });
 
@@ -926,7 +971,7 @@ describeIfPg('enrichment operations (integration)', () => {
       expect(twice?.enrichAttempts).toBe(2);
     });
 
-    it('requestRetry resets enrich_attempts to 0', async () => {
+    it('requestRetry spends one attempt; requestEnrich resets the count', async () => {
       const created = await linksOps.createLink({
         url: 'https://example.com/enrich-attempts-reset',
         sourceKind: 'link',
@@ -938,8 +983,8 @@ describeIfPg('enrichment operations (integration)', () => {
 
       const retried = await enrichmentOps.requestRetry(created.id);
 
-      expect(retried?.enrichAttempts).toBe(0);
-      const fetched = await linksOps.getById(created.id);
+      expect(retried?.enrichAttempts).toBe(3);
+      const fetched = await enrichmentOps.requestEnrich(created.id);
       expect(fetched?.enrichAttempts).toBe(0);
     });
   });
@@ -1139,6 +1184,59 @@ describeIfPg('enrichment operations (integration)', () => {
       await enrichmentOps.recordEnrichment(edited.id, { status: 'partial' });
       await enrichmentOps.settleGiveUp(edited.id);
       expect(await titleState(edited.id)).toEqual({ title: 'Mine', title_source: 'user' });
+    });
+  });
+
+  describe('description ownership (description_source)', () => {
+    const newLink = (slug: string) =>
+      linksOps.createLink({ url: `https://ex.com/${slug}`, sourceKind: 'link' });
+    const fromPage = { description: 'From the page', status: 'full' } as const;
+
+    it('keeps an edited description through a full enrichment', async () => {
+      const link = await newLink('ds-edit');
+      await enrichmentOps.recordEnrichment(link.id, fromPage);
+      await linksOps.editLink(link.id, { description: 'Mine' });
+      const result = await enrichmentOps.recordEnrichment(link.id, fromPage);
+      expect(result?.description).toBe('Mine');
+    });
+
+    it('keeps an edit that commits while a run is writing', async () => {
+      const link = await newLink('ds-race');
+      let run: Promise<unknown> | undefined;
+      const { db, links } = await import('@silo/db');
+      await db.transaction(async (tx) => {
+        await tx
+          .update(links)
+          .set({ description: 'Mine', descriptionSource: 'user' })
+          .where(sql`${links.id} = ${link.id}`);
+        run = enrichmentOps.recordEnrichment(link.id, fromPage);
+        // The run's UPDATE now waits on this row lock.
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      });
+      await run;
+      expect((await linksOps.getById(link.id))?.description).toBe('Mine');
+    });
+
+    it('lets enrichment fill a cleared description again', async () => {
+      const link = await newLink('ds-clear');
+      await linksOps.editLink(link.id, { description: 'Mine' });
+      const cleared = await linksOps.editLink(link.id, { description: '  ' });
+      expect(cleared).toMatchObject({ description: null, descriptionSource: 'page' });
+      const result = await enrichmentOps.recordEnrichment(link.id, fromPage);
+      expect(result?.description).toBe('From the page');
+    });
+
+    it('keeps an edited description on re-save, even against page text', async () => {
+      const link = await newLink('ds-resave');
+      await linksOps.editLink(link.id, { description: 'Mine' });
+      await newLink('ds-resave');
+      const resaved = await linksOps.createLink({
+        url: link.url,
+        sourceKind: 'link',
+        description: 'From the page',
+        descriptionSource: 'page',
+      });
+      expect(resaved).toMatchObject({ description: 'Mine', descriptionSource: 'user' });
     });
   });
 

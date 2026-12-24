@@ -1,39 +1,19 @@
-import {
-  readAppPassword,
-  SESSION_COOKIE_NAME,
-  SESSION_COOKIE_VALUE,
-  SESSION_MAX_AGE_SECONDS,
-  sessionSecret,
-  verifyAppPassword,
-} from '@silo/core';
-import type { Context, Hono } from 'hono';
-import { deleteCookie, setSignedCookie } from 'hono/cookie';
+import { readAppPassword, SESSION_COOKIE_NAME, sessionSecret, verifyAppPassword } from '@silo/core';
+import type { Hono } from 'hono';
+import { deleteCookie } from 'hono/cookie';
 import { z } from 'zod';
 import { csrfFailure } from '../csrf.js';
-import { EMBEDDED_SESSION_COOKIE_NAME, isHttpsRequest } from '../session-cookie.js';
+import {
+  EMBEDDED_SESSION_COOKIE_NAME,
+  isHttpsRequest,
+  setLoginSession,
+} from '../session-cookie.js';
 
 /** `POST /api/login` body schema — a password only. */
 const loginBodySchema = z.object({
   password: z.string(),
   embedded: z.boolean().optional(),
 });
-
-async function setLoginSession(c: Context, secret: string, embedded: boolean): Promise<void> {
-  await setSignedCookie(
-    c,
-    embedded ? EMBEDDED_SESSION_COOKIE_NAME : SESSION_COOKIE_NAME,
-    SESSION_COOKIE_VALUE,
-    secret,
-    {
-      httpOnly: true,
-      sameSite: embedded ? 'None' : 'Lax',
-      path: '/',
-      maxAge: SESSION_MAX_AGE_SECONDS,
-      secure: embedded || isHttpsRequest(c),
-      ...(embedded ? { partitioned: true } : {}),
-    },
-  );
-}
 
 /**
  * Registers the human web-login routes (web-auth cookie upgrade, Unit 2):

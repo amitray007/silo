@@ -17,12 +17,15 @@ import { registerDlqAlertJob } from './dlq-alert.js';
 import { registerOAuthCleanupJob } from './oauth-cleanup.js';
 import { registerPurgeTrashJob } from './purge-trash.js';
 import { registerReaderBackfillJob } from './reader-backfill.js';
+import { registerSourceRetryJob } from './source-retry.js';
 import { registerSweepEnrichingJob } from './sweep-enriching.js';
 
 export { DLQ_ALERT_CRON, DLQ_ALERT_QUEUE, registerDlqAlertJob } from './dlq-alert.js';
 export {
   OAUTH_CLEANUP_CRON,
   OAUTH_CLEANUP_QUEUE,
+  OAUTH_SUCCESSOR_SWEEP_CRON,
+  OAUTH_SUCCESSOR_SWEEP_QUEUE,
   registerOAuthCleanupJob,
   runOAuthCleanup,
 } from './oauth-cleanup.js';
@@ -42,6 +45,7 @@ export {
 export async function registerScheduledJobs(boss: PgBoss): Promise<void> {
   await registerPageJobs(boss);
   await registerFeedJobs(boss);
+  await registerSourceRetryJob(boss);
   await registerPurgeTrashJob(boss);
   await registerSweepEnrichingJob(boss);
   await registerReaderBackfillJob(boss);

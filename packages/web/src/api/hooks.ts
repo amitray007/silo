@@ -1,5 +1,6 @@
 import {
   type InfiniteData,
+  type QueryKey,
   queryOptions,
   useInfiniteQuery,
   useMutation,
@@ -15,6 +16,7 @@ import {
 import { kokoroDtype } from '../components/reader/listen/engines/files';
 import { fetchTtsManifest } from '../components/reader/listen/engines/manifest';
 import type { HighlightColor } from '../lib/highlights';
+import { raiseNotice } from '../lib/notices';
 import type { ReaderSettings } from '../lib/readerPrefs';
 import { advanceReaderPrefsVersion, readerPrefsVersion } from '../lib/readerPrefsVersion';
 import type { DeepPartial } from '../lib/readerSync';
@@ -27,8 +29,14 @@ import {
   restoreTitleReveal,
   transferTitleReveal,
 } from '../lib/titleReveals';
-import { deriveTitleFromUrl } from '../lib/url';
+import { deriveDomain, deriveTitleFromUrl } from '../lib/url';
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from './client';
+import {
+  listPollInterval,
+  markPlaceholder,
+  needsLogin,
+  useEnrichingRowPoll,
+} from './enrichingPoll';
 import { type SettingsUpdate, settingsQueryKey, settingsWriteQueue } from './settingsWrites';
 import type {
   AccessTokensResponse,
@@ -265,7 +273,9 @@ export function useLink(id: string | undefined, options: { enabled?: boolean } =
     enabled: Boolean(id) && (options.enabled ?? true),
     retry: false,
     refetchInterval: (query) =>
-      query.state.data?.link.captureStatus === 'enriching' ? 1500 : false,
+      query.state.data?.link.captureStatus === 'enriching' && !needsLogin(query.state.error)
+        ? 1500
+        : false,
   });
 }
 
@@ -486,8 +496,14 @@ type EditQueue = {
   confirmed: Fields | null;
 };
 
-/** A highlight still saving. `real` is set once the server answered but the cache has not shown it yet. */
-type PendingRow = HighlightJson & { real?: string };
+/**
+ * A highlight the server does not have yet, or `failed` to take. `real` is set once it answered
+ * but the cache has not shown the row yet.
+ */
+type PendingRow = HighlightJson & { real?: string; failed?: boolean };
+
+/** Note text the server refused, by highlight id. */
+type NoteDrafts = ReadonlyMap<string, string | null>;
 
 let draftCounter = 0;
 
@@ -500,15 +516,23 @@ function mapHighlights(
   );
 }
 
-/** Add rows still being saved to a link's highlights (a refetch must not hide them). */
+function toHighlight({ real: _real, failed: _failed, ...row }: PendingRow): HighlightJson {
+  return row;
+}
+
+/** A link's highlights with the writes the server does not have yet (a refetch must not hide them). */
 export function withPendingHighlights(
   saved: readonly HighlightJson[],
-  pending: readonly (HighlightJson & { real?: string })[],
+  pending: readonly PendingRow[],
+  drafts: NoteDrafts = new Map(),
 ): readonly HighlightJson[] {
-  if (pending.length === 0) return saved;
-  const shown = (row: HighlightJson & { real?: string }) =>
+  if (pending.length === 0 && drafts.size === 0) return saved;
+  const unshown = (row: PendingRow) =>
     !saved.some((item) => item.id === row.id || item.id === row.real);
-  return [...saved, ...pending.filter(shown).map(({ real: _real, ...row }) => row)];
+  return [...saved, ...pending.filter(unshown).map(toHighlight)].map((row) => {
+    const note = drafts.get(row.id);
+    return note === undefined ? row : { ...row, note };
+  });
 }
 
 function applyPatch(item: HighlightJson, patch: HighlightPatch): HighlightJson {
@@ -520,6 +544,7 @@ function applyPatch(item: HighlightJson, patch: HighlightPatch): HighlightJson {
 
 type WriterState = {
   removed: Set<string>;
+  failed: Set<string>;
 };
 
 /** What the edit queue needs from the writer: its state, the id lookup and the row patcher. */
@@ -527,6 +552,8 @@ type EditContext = {
   st: WriterState;
   realId: (id: string) => Promise<string>;
   patchRow: (id: string, change: (row: HighlightJson) => HighlightJson) => void;
+  setDraft: (id: string, note: string | null | undefined) => void;
+  resolveId: (id: string) => string;
 };
 
 /** Send one patch to the real id and note what the server confirmed. */
@@ -538,6 +565,13 @@ async function sendPatch(ctx: EditContext, root: string, queue: EditQueue, sent:
   );
   queue.confirmed = queue.confirmed && applyPatch({ ...highlight, ...queue.confirmed }, sent);
   ctx.patchRow(target, (row) => ({ ...row, updatedAt: highlight.updatedAt }));
+}
+
+/** Return the row to what the server has, keeping a refused note to show and send again. */
+function undoEdit(ctx: EditContext, root: string, queue: EditQueue, patch: HighlightPatch): void {
+  const back = queue.confirmed;
+  if (back) ctx.patchRow(root, (row) => ({ ...row, color: back.color, note: back.note }));
+  if (patch.note !== undefined) ctx.setDraft(ctx.resolveId(root), patch.note);
 }
 
 /** Send an edit and whatever newer edits queue behind it. */
@@ -552,12 +586,17 @@ async function runEdit(
     try {
       await sendPatch(ctx, root, queue, patch);
     } catch (error) {
-      // A newer edit is waiting: it goes next, and its result decides what stays.
-      if (!queue.pending) {
+      // The create failed: its row holds the edit and goes out with the create's retry.
+      if (ctx.st.failed.has(root)) {
+        queue.pending = null;
+        return;
+      }
+      // A newer edit is waiting: it carries the failed one, and its result decides what stays.
+      if (queue.pending) queue.pending = { ...patch, ...queue.pending };
+      else {
         // Deleted meanwhile: the failure means nothing now.
         if (ctx.st.removed.has(root)) return;
-        const back = queue.confirmed;
-        if (back) ctx.patchRow(root, (row) => ({ ...row, color: back.color, note: back.note }));
+        undoEdit(ctx, root, queue, patch);
         throw error;
       }
     }
@@ -568,8 +607,9 @@ async function runEdit(
 
 /**
  * Passage highlight writes (`POST /api/links/:id/highlights`, `PATCH` and `DELETE
- * /api/highlights/:id`). Each updates the screen at once and rolls back when the request
- * fails; the returned promise rejects so the caller can say so.
+ * /api/highlights/:id`). Each updates the screen at once; when the request fails the returned
+ * promise rejects. A failed delete or colour change rolls back. A new highlight or note text
+ * that failed stays on screen, `unsaved` names it, and `retry` sends it again.
  *
  * - A new highlight lives in `pending` (state, not the query cache) under a temporary id until
  *   the server answers, so a refetch in between cannot hide it. Edits and deletes made before
@@ -584,16 +624,17 @@ export function useHighlightWrites(linkId: string, shown?: readonly HighlightJso
   const queryClient = useQueryClient();
   const key = useMemo(() => queryKeys.link(linkId), [linkId]);
   const [pending, setPendingState] = useState<PendingRow[]>([]);
+  const [drafts, setDraftsState] = useState<NoteDrafts>(new Map());
   const state = useRef({
     rows: [] as PendingRow[],
     creating: new Map<string, Promise<string>>(),
-    created: new Map<string, HighlightJson>(),
     aliases: new Map<string, string>(),
     /** Real id -> the temporary id it replaced, so both name one queue. */
     origin: new Map<string, string>(),
     failed: new Set<string>(),
     removed: new Set<string>(),
     queues: new Map<string, EditQueue>(),
+    drafts: new Map<string, string | null>(),
   });
 
   // Once the cache shows a saved highlight, its pending copy has done its job.
@@ -612,6 +653,13 @@ export function useHighlightWrites(linkId: string, shown?: readonly HighlightJso
       st.rows = rows;
       setPendingState(rows);
     };
+    const setDraft = (id: string, note: string | null | undefined) => {
+      if (note === undefined) st.drafts.delete(id);
+      else st.drafts.set(id, note);
+      setDraftsState(new Map(st.drafts));
+    };
+    const markFailed = (id: string, failed: boolean) =>
+      setRows(st.rows.map((row) => (row.id === id ? { ...row, failed } : row)));
     const rootOf = (id: string) => st.origin.get(id) ?? id;
     const resolveId = (id: string) => st.aliases.get(id) ?? id;
     const find = (id: string): HighlightJson | undefined => {
@@ -640,78 +688,80 @@ export function useHighlightWrites(linkId: string, shown?: readonly HighlightJso
       return waiting ? await waiting : resolveId(id);
     };
 
-    const ctx: EditContext = { st, realId, patchRow };
+    const ctx: EditContext = { st, realId, patchRow, setDraft, resolveId };
 
-    const add = (draft: HighlightDraft): { id: string; saved: Promise<string> } => {
-      const id = `pending-${++draftCounter}`;
-      const now = new Date().toISOString();
-      setRows([
-        ...st.rows,
-        {
-          id,
-          quote: draft.quote,
-          prefix: draft.prefix,
-          suffix: draft.suffix,
-          startOffset: draft.startOffset,
-          endOffset: draft.endOffset,
-          color: draft.color,
-          note: draft.note ?? null,
-          createdAt: now,
-          updatedAt: now,
-        },
-      ]);
+    /** Send a pending row to the server as it now stands. */
+    const create = (row: PendingRow): Promise<string> => {
+      const { id } = row;
       const saved = apiPost<{ highlight: HighlightJson }>(
         `/api/links/${encodeURIComponent(linkId)}/highlights`,
         {
-          quote: draft.quote,
-          prefix: draft.prefix,
-          suffix: draft.suffix,
-          startOffset: draft.startOffset,
-          endOffset: draft.endOffset,
-          color: draft.color,
-          ...(draft.note ? { note: draft.note } : {}),
+          quote: row.quote,
+          prefix: row.prefix,
+          suffix: row.suffix,
+          startOffset: row.startOffset,
+          endOffset: row.endOffset,
+          color: row.color,
+          ...(row.note ? { note: row.note } : {}),
         },
       ).then(
         ({ highlight }) => {
           st.aliases.set(id, highlight.id);
           st.origin.set(highlight.id, id);
-          st.created.set(id, highlight);
           st.creating.delete(id);
-          const temp = st.rows.find((row) => row.id === id);
+          const temp = st.rows.find((item) => item.id === id);
           if (!st.removed.has(id)) {
             // Keep what the reader changed while the request was in flight.
-            const row = temp ? { ...highlight, color: temp.color, note: temp.note } : highlight;
+            const next = temp ? { ...highlight, color: temp.color, note: temp.note } : highlight;
             updateCache((list) =>
-              list.some((item) => item.id === row.id)
-                ? list.map((item) => (item.id === row.id ? row : item))
-                : [...list, row],
+              list.some((item) => item.id === next.id)
+                ? list.map((item) => (item.id === next.id ? next : item))
+                : [...list, next],
             );
           }
           // The row stays visible (as `real`) until the cache shows the saved one: no gap.
           setRows(
             st.removed.has(id)
-              ? st.rows.filter((row) => row.id !== id)
-              : st.rows.map((row) => (row.id === id ? { ...row, real: highlight.id } : row)),
+              ? st.rows.filter((item) => item.id !== id)
+              : st.rows.map((item) => (item.id === id ? { ...item, real: highlight.id } : item)),
           );
           return highlight.id;
         },
         (error: unknown) => {
           st.failed.add(id);
           st.creating.delete(id);
-          setRows(st.rows.filter((row) => row.id !== id));
+          markFailed(id, true);
           throw error;
         },
       );
       st.creating.set(id, saved);
       // The caller handles the failure; keep the stored copy from reporting it unhandled.
       saved.catch(() => {});
-      return { id, saved };
+      return saved;
+    };
+
+    const add = (draft: HighlightDraft): { id: string; saved: Promise<string> } => {
+      const id = `pending-${++draftCounter}`;
+      const now = new Date().toISOString();
+      const row = { ...draft, id, note: draft.note ?? null, createdAt: now, updatedAt: now };
+      setRows([...st.rows, row]);
+      return { id, saved: create(row) };
     };
 
     const edit = (id: string, patch: HighlightPatch): Promise<void> => {
+      if (patch.note !== undefined) setDraft(resolveId(id), undefined);
       const before = find(id);
       if (!before) return Promise.resolve();
       const root = rootOf(id);
+      if (st.failed.has(root)) {
+        patchRow(before.id, (row) => applyPatch(row, patch));
+        return Promise.resolve();
+      }
+      return enqueue(root, before, patch);
+    };
+
+    /** Run the edit now, or merge it into the one waiting behind the request in flight. */
+    const enqueue = (root: string, before: HighlightJson, patch: HighlightPatch): Promise<void> => {
       const queue = st.queues.get(root) ?? { flight: null, pending: null, confirmed: null };
       st.queues.set(root, queue);
       if (!queue.confirmed) queue.confirmed = { color: before.color, note: before.note };
@@ -727,6 +777,14 @@ export function useHighlightWrites(linkId: string, shown?: readonly HighlightJso
       return queue.flight;
     };
 
+    /** Put a row back into the cache at the place it had. */
+    const restore = (back: HighlightJson, at: number) =>
+      updateCache((all) => {
+        const restored = all.filter((item) => item.id !== back.id);
+        restored.splice(at < 0 ? restored.length : Math.min(at, restored.length), 0, back);
+        return restored;
+      });
+
     const remove = async (id: string): Promise<void> => {
       const root = rootOf(id);
       const row = find(id);
@@ -737,6 +795,16 @@ export function useHighlightWrites(linkId: string, shown?: readonly HighlightJso
       const at = list.findIndex((item) => item.id === row.id);
       if (saving) setRows(st.rows.filter((item) => item.id !== row.id));
       else updateCache((all) => all.filter((item) => item.id !== row.id));
+      // Never created: there is nothing to delete on the server.
+      if (st.failed.has(root)) return;
+      await deleteSaved(id, row, at);
+    };
+
+    /** Delete on the server; when that fails, put the row and its refused note back. */
+    const deleteSaved = async (id: string, row: PendingRow, at: number): Promise<void> => {
+      const root = rootOf(id);
+      const draft = st.drafts.get(row.id);
+      if (draft !== undefined) setDraft(row.id, undefined);
       try {
         const target = await realId(id);
         await apiDelete(`/api/highlights/${encodeURIComponent(target)}`);
@@ -744,38 +812,30 @@ export function useHighlightWrites(linkId: string, shown?: readonly HighlightJso
         // The create itself failed: the row is already gone and must not come back.
         if (st.failed.has(root)) throw error;
         st.removed.delete(root);
-        const back = st.created.get(root) ?? row;
-        updateCache((all) => {
-          const restored = all.filter((item) => item.id !== back.id);
-          restored.splice(at < 0 ? restored.length : Math.min(at, restored.length), 0, back);
-          return restored;
-        });
+        if (draft !== undefined) setDraft(resolveId(row.id), draft);
+        restore({ ...toHighlight(row), id: resolveId(row.id) }, at);
         throw error;
       }
     };
 
-    return { add, edit, remove, resolveId };
+    /** Send again every highlight and note the server does not have. */
+    const retry = () => {
+      for (const row of st.rows.filter((item) => item.failed)) {
+        st.failed.delete(row.id);
+        markFailed(row.id, false);
+        create(row);
+      }
+      for (const [id, note] of [...st.drafts]) edit(id, { note }).catch(() => {});
+    };
+
+    return { add, edit, remove, retry, resolveId };
   }, [queryClient, key, linkId]);
-  return { ...api, pending };
+  const unsaved = pending.some((row) => row.failed) ? 'highlight' : drafts.size ? 'note' : null;
+  return { ...api, pending, drafts, unsaved };
 }
 
 /** The paginated list cache, shared by query polling and optimistic writes. */
 type LinksInfiniteData = InfiniteData<LinksResponse>;
-
-/**
- * `true` when at least one link across every cached page is still
- * `captureStatus === 'enriching'` — the shared predicate behind
- * `useInfiniteLinks`'s `refetchInterval` (plan 014). Takes the raw
- * `InfiniteData<LinksResponse> | undefined` (exactly what TanStack's
- * `query.state.data` hands the function form) rather than a hook result, so
- * it can be unit-tested with a plain object and reused verbatim inside the
- * `refetchInterval` callback below.
- */
-export function hasEnrichingLink(data: LinksInfiniteData | undefined): boolean {
-  return (data?.pages ?? []).some((page) =>
-    page.links.some((l) => l.captureStatus === 'enriching'),
-  );
-}
 
 /**
  * The Library/tag list's cursor-paginated feed (`GET /api/links[?tag=]`).
@@ -787,24 +847,8 @@ export function hasEnrichingLink(data: LinksInfiniteData | undefined): boolean {
  * so `hasNextPage` flips to `false` the moment a page comes back without one.
  * Callers flatten `data.pages.flatMap(p => p.links)` before rendering.
  *
- * Live enrichment smart polling (plan 014): `refetchInterval` uses the
- * FUNCTION form (`(query) => ...`) specifically so the decision reads
- * `query.state.data` — the freshest cache at the moment TanStack checks
- * whether to schedule the next poll — rather than a value captured at
- * render time, which could go stale between renders. While any cached page
- * holds a `captureStatus === 'enriching'` row, this returns `1500` (ms),
- * making the feed re-fetch every 1.5s so the optimistic/placeholder row
- * picks up the worker's enrichment (title/favicon/sourceData) shortly after
- * it lands — see `useCaptureLink`'s doc comment for why the initial
- * `onSettled` invalidate alone isn't enough (it fires once, immediately,
- * before the worker has finished). The moment every cached row has settled
- * (`full`/`partial`/`bare`), it returns `false` and polling stops — no
- * perpetual background polling once nothing is in flight.
- * `refetchIntervalInBackground` is left at its default (`false`): a
- * backgrounded tab shouldn't keep polling the API. Deliberately NOT applied
- * to `useTrashList` (trashed links don't enrich) or `useSearchLinks` (a
- * transient omnibar view — polling it is a possible follow-up, out of scope
- * here).
+ * While a row enriches, `useEnrichingRowPoll` watches it and refetches this list when it
+ * settles. Trash and search lists do not poll.
  */
 export function useInfiniteLinks(
   tag?: string,
@@ -812,24 +856,28 @@ export function useInfiniteLinks(
     enabled?: boolean;
   } = {},
 ) {
-  return useInfiniteQuery({
-    queryKey: queryKeys.links(tag ? { tag } : undefined),
-    queryFn: ({ pageParam }: { pageParam: string | undefined }) => {
+  const queryKey = queryKeys.links(tag ? { tag } : undefined);
+  const enabled = options.enabled ?? true;
+  const list = useInfiniteQuery({
+    queryKey,
+    queryFn: ({ pageParam, signal }) => {
       const params = new URLSearchParams();
       if (tag) params.set('tag', tag);
       if (pageParam) params.set('cursor', pageParam);
       const qs = params.toString();
-      return apiGet<LinksResponse>(`/api/links${qs ? `?${qs}` : ''}`);
+      return apiGet<LinksResponse>(`/api/links${qs ? `?${qs}` : ''}`, signal);
     },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage: LinksResponse) => lastPage.nextCursor,
-    refetchInterval: (query) => (hasEnrichingLink(query.state.data) ? 1500 : false),
+    refetchInterval: (query) => listPollInterval(query.state),
     // Defaults to enabled (Library/Tag pages always want the feed). The command
     // palette passes `enabled: !isTrashScope` so opening it in TRASH scope
     // doesn't eagerly fetch `/api/links` for a library-recents list it isn't
     // showing (perf: palette-open over-fetch — mirrors `useTrashList`).
-    enabled: options.enabled ?? true,
+    enabled,
   });
+  useEnrichingRowPoll(list.data, queryKey, enabled);
+  return list;
 }
 
 /** Recents have their own first-page cache so stale opens never refetch a paged library. */
@@ -842,6 +890,26 @@ export function useRecentLinks(tag?: string, enabled = true) {
       apiGet<LinksResponse>(`/api/links${tag ? `?tag=${encodeURIComponent(tag)}` : ''}`),
     initialData: () => client.getQueryData<InfiniteData<LinksResponse>>(libraryKey)?.pages[0],
     initialDataUpdatedAt: () => client.getQueryState(libraryKey)?.dataUpdatedAt,
+    enabled,
+  });
+}
+
+/** Pages one cursor-paged route. `path` may already carry a query string. */
+export function useCursorPages<Page extends { nextCursor?: string }>(
+  queryKey: QueryKey,
+  path: string,
+  enabled: boolean,
+) {
+  return useInfiniteQuery({
+    queryKey,
+    queryFn: ({ pageParam, signal }) => {
+      const cursor = pageParam
+        ? `${path.includes('?') ? '&' : '?'}cursor=${encodeURIComponent(pageParam)}`
+        : '';
+      return apiGet<Page>(`${path}${cursor}`, signal);
+    },
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page: Page) => page.nextCursor,
     enabled,
   });
 }
@@ -861,44 +929,28 @@ export function useRecentLinks(tag?: string, enabled = true) {
  */
 export function useSearchLinks(q: string, tag?: string) {
   const trimmed = q.trim();
-  return useQuery({
-    queryKey: queryKeys.search(trimmed, tag),
-    queryFn: () => {
-      const params = new URLSearchParams({ q: trimmed });
-      if (tag) params.set('tag', tag);
-      return apiGet<SearchResponse>(`/api/links/search?${params.toString()}`);
-    },
-    enabled: trimmed.length > 0,
-  });
+  const params = new URLSearchParams({ q: trimmed });
+  if (tag) params.set('tag', tag);
+  return useCursorPages<SearchResponse>(
+    queryKeys.search(trimmed, tag),
+    `/api/links/search?${params.toString()}`,
+    trimmed.length > 0,
+  );
 }
 
 /**
- * The command palette's tag-only view (plan 024): the first page of
- * `GET /api/links?tag=`, for when the parsed query is JUST a settled `#tag`
- * with no free text (`GET /api/links/search` always requires `q`, so a
- * tag-only filter has to go through the plain list route instead). A
- * one-shot `useQuery` (not `useInfiniteLinks`'s paginated machinery) — the
- * palette shows a first page of results, not a "load more" affordance, so
- * the simpler non-infinite hook is enough.
- *
- * Keyed on `queryKeys.tagOnlyList(tag)` — its OWN key family, deliberately
- * NOT `queryKeys.links({ tag })` (bugfix, see that key's doc comment):
- * `useInfiniteLinks(tag)` writes `InfiniteData<LinksResponse>` onto
- * `links({ tag })`, and this hook writes a bare `LinksResponse` — sharing
- * that key let whichever hook resolved last silently corrupt the other's
- * cached shape (`TagView` would crash reading `.pages` off a
- * non-infinite-shaped cache entry). A distinct key means opening the
- * palette for a tag that's also open as a `/tags/:name` browse fetches the
- * data twice rather than sharing one cache entry — a correct, cheap
- * tradeoff over a "shared cache" optimization that could crash a screen.
- * Disabled when `tag` is empty/undefined.
+ * The command palette's tag-only view: `GET /api/links?tag=`, for when the
+ * parsed query is JUST a settled `#tag` with no free text (`GET
+ * /api/links/search` always requires `q`). Keyed on `queryKeys.tagOnlyList`,
+ * its own family, so it stays apart from the tag page's list (see that key's
+ * doc comment). Disabled when `tag` is empty/undefined.
  */
 export function useLinksByTag(tag: string | undefined) {
-  return useQuery({
-    queryKey: queryKeys.tagOnlyList(tag ?? ''),
-    queryFn: () => apiGet<LinksResponse>(`/api/links?tag=${encodeURIComponent(tag ?? '')}`),
-    enabled: Boolean(tag),
-  });
+  return useCursorPages<LinksResponse>(
+    queryKeys.tagOnlyList(tag ?? ''),
+    `/api/links?tag=${encodeURIComponent(tag ?? '')}`,
+    Boolean(tag),
+  );
 }
 
 /**
@@ -913,8 +965,10 @@ export function useLinksByTag(tag: string | undefined) {
  */
 function buildOptimisticLink(input: CaptureRequest): LinkJson {
   const now = new Date().toISOString();
+  const id = crypto.randomUUID();
+  markPlaceholder(id);
   return {
-    id: crypto.randomUUID(),
+    id,
     url: input.url,
     originalUrl: input.url,
     title: null,
@@ -1016,7 +1070,7 @@ function removeOptimisticLink(
  *   instead of creating a new one) reconciles every placeholder away,
  *   regardless of outcome.
  */
-export function useCaptureLink() {
+export function useCaptureLink({ notifyFailure = false } = {}) {
   const queryClient = useQueryClient();
 
   return useMutation({
@@ -1043,7 +1097,8 @@ export function useCaptureLink() {
         !mountedTitleBaselines().has(link.id),
       );
     },
-    onError: (_error, _input, context) => {
+    onError: (_error, input, context) => {
+      if (notifyFailure) raiseNotice(`Couldn't save ${deriveDomain(input.url)}. Try again.`);
       if (context?.optimisticLinkId) {
         clearTitleReveal(context.optimisticLinkId);
         removeOptimisticLink(queryClient, context.optimisticLinkId);
@@ -1136,7 +1191,8 @@ export function useEditLink(id: string) {
  * options on re-render, so an id captured by the hook would retarget
  * `onMutate`/`onError` at a newly selected link mid-flight.
  */
-export function useTrashLink() {
+/** `ownError` is for a caller that shows the failure itself. */
+export function useTrashLink({ ownError = false } = {}) {
   const queryClient = useQueryClient();
 
   return useMutation({
@@ -1151,6 +1207,7 @@ export function useTrashLink() {
       return { removedLink };
     },
     onError: (_error, _vars, context) => {
+      if (!ownError) raiseNotice("Couldn't move this link to trash. Try again.");
       if (context?.removedLink) insertOptimisticLink(queryClient, context.removedLink);
     },
     // A link moving to trash drops the live count AND every tag it carried
@@ -1229,24 +1286,11 @@ export function useDeleteTag() {
   });
 }
 
-/**
- * The Trash screen's feed (`GET /api/trash`, plan 011 V3-5). Unlike
- * `useInfiniteLinks`, this is a plain (non-paginated) query — the Trash
- * screen's build brief doesn't call for "load more" chrome, and v3's mock
- * data has no trash pagination UI either; a later slice can upgrade this to
- * `useInfiniteQuery` if the trash list grows large enough to need it, without
- * changing this hook's call sites (same query key family, `['trash', ...]`).
- */
+/** The Trash screen's paged feed (`GET /api/trash`). */
 export function useTrashList(options: { enabled?: boolean } = {}) {
-  return useQuery({
-    queryKey: queryKeys.trash(),
-    queryFn: () => apiGet<TrashResponse>('/api/trash'),
-    // Defaults to enabled (the `/trash` page always wants it). The command
-    // palette passes `enabled: isTrashScope` so opening the palette on a
-    // NON-trash page doesn't eagerly fetch `/api/trash` for a trash-recents
-    // list it isn't even showing yet (perf: palette-open over-fetch).
-    enabled: options.enabled ?? true,
-  });
+  // The command palette passes `enabled: false` outside trash scope, so
+  // opening it elsewhere doesn't fetch a list it isn't showing.
+  return useCursorPages<TrashResponse>(queryKeys.trash(), '/api/trash', options.enabled ?? true);
 }
 
 /**
@@ -1261,13 +1305,14 @@ export function useTrashList(options: { enabled?: boolean } = {}) {
  */
 export function useSearchTrash(q: string) {
   const trimmed = q.trim();
-  return useQuery({
-    queryKey: queryKeys.trashSearch(trimmed),
-    queryFn: () =>
-      apiGet<TrashSearchResponse>(`/api/trash/search?q=${encodeURIComponent(trimmed)}`),
-    enabled: trimmed.length > 0,
-  });
+  return useCursorPages<TrashSearchResponse>(
+    queryKeys.trashSearch(trimmed),
+    `/api/trash/search?q=${encodeURIComponent(trimmed)}`,
+    trimmed.length > 0,
+  );
 }
+
+type TrashInfiniteData = InfiniteData<TrashResponse>;
 
 /**
  * Removes `id` from every cached `trash` query's `links` array — the shared
@@ -1280,15 +1325,18 @@ function removeFromTrashCache(
   queryClient: ReturnType<typeof useQueryClient>,
   id: string,
 ): TrashLinkJson | undefined {
-  const matches = queryClient.getQueriesData<TrashResponse>({ queryKey: queryKeys.trash() });
+  const matches = queryClient.getQueriesData<TrashInfiniteData>({ queryKey: queryKeys.trash() });
   let removed: TrashLinkJson | undefined;
   for (const [queryKey, data] of matches) {
     if (!data) continue;
-    const found = data.links.find((l) => l.id === id);
+    const found = data.pages.flatMap((page) => page.links).find((l) => l.id === id);
     if (found) removed = found;
-    queryClient.setQueryData<TrashResponse>(queryKey, {
+    queryClient.setQueryData<TrashInfiniteData>(queryKey, {
       ...data,
-      links: data.links.filter((l) => l.id !== id),
+      pages: data.pages.map((page) => ({
+        ...page,
+        links: page.links.filter((l) => l.id !== id),
+      })),
     });
   }
   return removed;
@@ -1299,12 +1347,13 @@ function insertIntoTrashCache(
   queryClient: ReturnType<typeof useQueryClient>,
   link: TrashLinkJson,
 ): void {
-  const matches = queryClient.getQueriesData<TrashResponse>({ queryKey: queryKeys.trash() });
+  const matches = queryClient.getQueriesData<TrashInfiniteData>({ queryKey: queryKeys.trash() });
   for (const [queryKey, data] of matches) {
-    if (!data) continue;
-    queryClient.setQueryData<TrashResponse>(queryKey, {
+    const [first, ...rest] = data?.pages ?? [];
+    if (!data || !first) continue;
+    queryClient.setQueryData<TrashInfiniteData>(queryKey, {
       ...data,
-      links: [link, ...data.links],
+      pages: [{ ...first, links: [link, ...first.links] }, ...rest],
     });
   }
 }
@@ -1328,7 +1377,7 @@ function invalidateTrashQueries(queryClient: ReturnType<typeof useQueryClient>):
  * the trash list losing it. On failure the row is re-inserted (by id, not a
  * whole-cache snapshot — same rationale as `useTrashLink`'s doc comment).
  */
-export function useRestoreLink() {
+export function useRestoreLink({ ownError = false } = {}) {
   const queryClient = useQueryClient();
 
   return useMutation({
@@ -1339,6 +1388,7 @@ export function useRestoreLink() {
       return { removedLink };
     },
     onError: (_error, _vars, context) => {
+      if (!ownError) raiseNotice("Couldn't restore this link. Try again.");
       if (context?.removedLink) insertIntoTrashCache(queryClient, context.removedLink);
     },
     onSettled: () => {
@@ -1356,7 +1406,7 @@ export function useRestoreLink() {
  * dialog. Optimistically removes the row from the trash cache; on failure
  * it's re-inserted (the delete never actually happened server-side).
  */
-export function useDeleteNow() {
+export function useDeleteNow({ ownError = false } = {}) {
   const queryClient = useQueryClient();
 
   return useMutation({
@@ -1367,6 +1417,7 @@ export function useDeleteNow() {
       return { removedLink };
     },
     onError: (_error, _vars, context) => {
+      if (!ownError) raiseNotice("Couldn't delete this link. Try again.");
       if (context?.removedLink) insertIntoTrashCache(queryClient, context.removedLink);
     },
     onSettled: () => invalidateTrashQueries(queryClient),
@@ -1386,6 +1437,7 @@ export function useEmptyTrash() {
 
   return useMutation({
     mutationFn: () => apiDelete<EmptyTrashResponse>('/api/trash'),
+    onError: () => raiseNotice("Couldn't empty the trash. Try again."),
     onSettled: () => invalidateTrashQueries(queryClient),
   });
 }
@@ -1465,6 +1517,9 @@ export function useUpdateSettings() {
     onError: (_error, patch) => queue.settle(patch),
     onSuccess: (settings, patch) => {
       queue.settle(patch, settings);
+      if ('trashPurgeDays' in patch) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.counts() });
+      }
       if ('linkCleaning' in patch) {
         void queryClient.invalidateQueries({
           predicate: (query) => query.queryKey[0] !== queryKeys.settings()[0],
@@ -1694,6 +1749,9 @@ export function useFrameHint(id: string, enabled: boolean) {
     enabled,
     retry: false,
     staleTime: 0,
+    // A recheck the site refuses would replace a working page with an error card.
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
 }
 

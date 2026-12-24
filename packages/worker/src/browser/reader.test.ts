@@ -335,9 +335,10 @@ describe('rendered Reader pool', () => {
     const controller = new AbortController();
     const cancelled = reader.run('https://example.org/cancelled', controller.signal);
     const queued = Array.from({ length: 9 }, () => reader.run('https://example.org/queued'));
-    expect(await reader.run('https://example.org/overflow')).toBeUndefined();
+    const pending = { renderPending: true, renderOutcome: 'pending' };
+    expect(await reader.run('https://example.org/overflow')).toEqual(pending);
     controller.abort();
-    expect(await cancelled).toBeUndefined();
+    expect(await cancelled).toEqual(pending);
     const replacement = reader.run('https://example.org/replacement');
     await reader.close();
     await Promise.all([active, replacement, ...queued]);

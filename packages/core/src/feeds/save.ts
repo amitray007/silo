@@ -1,7 +1,9 @@
 import { db, links } from '@silo/db';
-import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull, ne, sql } from 'drizzle-orm';
+import { canonicalize, pageForm } from '../links/canonicalize.js';
 import { enqueueEnrichment } from '../links/enqueue.js';
 import type { Link, Tx } from '../links/executor.js';
+import { whereCanonicalUrl, whereSavedAs } from '../links/live.js';
 import { bestCaptureStatus, mergeCaptureFields } from '../links/merge-content.js';
 
 const SAVE_SOURCE = { user: 'web', agent: 'mcp' } as const;
@@ -18,6 +20,7 @@ function copiedContent(post: Link) {
     title: post.title,
     titleSource: post.titleSource,
     description: post.description,
+    descriptionSource: post.descriptionSource,
     imageUrl: post.imageUrl,
     siteName: post.siteName,
     extractedText: post.extractedText,
@@ -71,6 +74,36 @@ function revivedContent(existing: Link, post: Link) {
   };
 }
 
+/**
+ * Whether the post's fragment sets it apart from another entry of its feed. A
+ * lone fragment is only a marker, so the page itself is what gets saved.
+ */
+async function sharesPage(tx: Tx, feedId: string, post: Link, page: string): Promise<boolean> {
+  const [sibling] = await tx
+    .select({ id: links.id })
+    .from(links)
+    .where(
+      and(
+        eq(links.feedId, feedId),
+        ne(links.id, post.id),
+        sql`rtrim(split_part(${links.canonicalUrl}, '#', 1), '/') = rtrim(${page}, '/')`,
+      ),
+    )
+    .limit(1);
+  return sibling !== undefined;
+}
+
+/** The canonical value for the post's library copy, and the condition that finds a copy. */
+async function libraryIdentity(tx: Tx, feedId: string, post: Link) {
+  const page = pageForm(post.url);
+  const forms = [post.canonicalUrl, canonicalize(post.url, { keepFragment: true }).canonical];
+  const isMarker =
+    canonicalize(post.url).canonical === page && !(await sharesPage(tx, feedId, post, page));
+  return isMarker
+    ? { canonicalUrl: page, isCopy: whereCanonicalUrl(...forms, page) }
+    : { canonicalUrl: post.canonicalUrl, isCopy: whereSavedAs(post.url, forms) };
+}
+
 async function saveWith(
   tx: Tx,
   feedId: string,
@@ -82,11 +115,17 @@ async function saveWith(
   if (!post || post.deletedAt) return { error: 'not_found' };
   if (!post.feedId) return { error: 'not_feed_post' };
   if (post.feedId !== feedId) return { error: 'not_found' };
+  const { canonicalUrl, isCopy } = await libraryIdentity(tx, feedId, post);
   const [existing] = await tx
     .select()
     .from(links)
-    .where(and(isNull(links.feedId), eq(links.canonicalUrl, post.canonicalUrl)))
-    .orderBy(desc(isNull(links.deletedAt)), desc(links.deletedAt), desc(links.id))
+    .where(and(isNull(links.feedId), isCopy))
+    .orderBy(
+      desc(isNull(links.deletedAt)),
+      desc(eq(links.canonicalUrl, canonicalUrl)),
+      desc(links.deletedAt),
+      desc(links.id),
+    )
     .limit(1)
     .for('update');
   let id = existing?.id;
@@ -101,6 +140,7 @@ async function saveWith(
       .insert(links)
       .values({
         ...copiedContent(post),
+        canonicalUrl,
         source: SAVE_SOURCE[origin],
         addedBy: origin,
       })

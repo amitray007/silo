@@ -35,15 +35,6 @@ function TrashPurgeDropdown({
  * theme system via `ThemeToggle`, which now ALSO persists to `/api/settings`
  * — see `ThemeToggle`'s doc comment, plan 016) and the Trash auto-purge
  * dropdown row.
- *
- * The purge window is functional (plan 016 — previously deferred, see
- * `api/routes/counts.ts`'s pre-slice deferral note): selecting 7/30/90 days
- * PATCHes `/api/settings`. It reads from `useSettings()` (the persisted store), NOT
- * `useCounts().purgeWindowDays` (the still-env-driven constant the actual
- * purge JOB reads today) — the two can legitimately disagree until a later
- * fast-follow points the purge job at this setting instead of its env var
- * (see the plan's "Purge cycle" hand-off note); this control is honest about
- * what IT persists, not a promise about when the job will pick it up.
  */
 export function PreferencesTab() {
   const { data: settings } = useSettings();

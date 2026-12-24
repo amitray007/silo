@@ -1,4 +1,9 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  type InfiniteData,
+  QueryClient,
+  QueryClientProvider,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { act } from 'react';
@@ -143,14 +148,20 @@ describe('useInfiniteLinks', () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data?.pages).toEqual([page1]);
     expect(result.current.hasNextPage).toBe(true);
-    expect(fetch).toHaveBeenCalledWith('/api/links', { credentials: 'include' });
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/links',
+      expect.objectContaining({ credentials: 'include' }),
+    );
 
     await act(async () => {
       await result.current.fetchNextPage();
     });
 
     await waitFor(() => expect(result.current.data?.pages).toEqual([page1, page2]));
-    expect(fetch).toHaveBeenCalledWith('/api/links?cursor=cursor-abc', { credentials: 'include' });
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/links?cursor=cursor-abc',
+      expect.objectContaining({ credentials: 'include' }),
+    );
     expect(result.current.hasNextPage).toBe(false);
   });
 
@@ -190,7 +201,10 @@ describe('useInfiniteLinks', () => {
     const { result } = renderHook(() => useInfiniteLinks('mcp'), { wrapper });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(fetch).toHaveBeenCalledWith('/api/links?tag=mcp', { credentials: 'include' });
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/links?tag=mcp',
+      expect.objectContaining({ credentials: 'include' }),
+    );
   });
 
   it('combines ?tag= and ?cursor= on a subsequent page', async () => {
@@ -207,9 +221,10 @@ describe('useInfiniteLinks', () => {
       await result.current.fetchNextPage();
     });
 
-    expect(fetch).toHaveBeenCalledWith('/api/links?tag=mcp&cursor=cursor-abc', {
-      credentials: 'include',
-    });
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/links?tag=mcp&cursor=cursor-abc',
+      expect.objectContaining({ credentials: 'include' }),
+    );
   });
 
   it('a differently-tagged call uses a distinct cache key (fetches independently)', async () => {
@@ -224,64 +239,124 @@ describe('useInfiniteLinks', () => {
 
     await waitFor(() => expect(resultA.current.isSuccess).toBe(true));
     await waitFor(() => expect(resultB.current.isSuccess).toBe(true));
-    expect(fetch).toHaveBeenCalledWith('/api/links?tag=mcp', { credentials: 'include' });
-    expect(fetch).toHaveBeenCalledWith('/api/links?tag=ai', { credentials: 'include' });
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/links?tag=mcp',
+      expect.objectContaining({ credentials: 'include' }),
+    );
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/links?tag=ai',
+      expect.objectContaining({ credentials: 'include' }),
+    );
   });
 
-  /**
-   * Smart polling (plan 014) — `refetchInterval`'s function form must poll
-   * every 1500ms while ANY cached page holds an `enriching` row, and STOP
-   * (no further `/api/links` calls) the instant every row has settled. Real
-   * timers are used (not `vi.useFakeTimers()`) because TanStack Query's
-   * internal poll scheduling doesn't reliably advance under fake timers in
-   * this setup; the interval (1500ms) is short enough for a real-timer test
-   * to stay fast while still proving the behavior end-to-end.
-   */
-  describe('smart polling (refetchInterval)', () => {
-    it('polls again ~1.5s later while a cached link is still enriching', async () => {
-      const enrichingPage = { links: [makeLink({ id: '1', captureStatus: 'enriching' })] };
-      vi.mocked(fetch)
-        .mockResolvedValueOnce(jsonResponse(enrichingPage))
-        .mockResolvedValueOnce(jsonResponse(enrichingPage));
+  // Real timers: TanStack's poll scheduling does not advance reliably under fake ones.
+  describe('enrichment polling', () => {
+    const enriching = (id: string) => makeLink({ id, captureStatus: 'enriching' });
+    const urls = () => vi.mocked(fetch).mock.calls.map(([url]) => String(url));
+    const listCalls = () => urls().filter((url) => url === '/api/links').length;
+    const rowCalls = () => urls().filter((url) => url.startsWith('/api/links/')).length;
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    function serve(rows: () => ReturnType<typeof makeLink>[], status: () => 'enriching' | 'full') {
+      vi.mocked(fetch).mockImplementation(async (input) =>
+        String(input) === '/api/links'
+          ? jsonResponse({ links: rows() })
+          : jsonResponse({ link: makeLink({ captureStatus: status() }) }),
+      );
+    }
+
+    it('polls only the enriching row, then refetches the list once when it settles', async () => {
+      let status: 'enriching' | 'full' = 'enriching';
+      serve(
+        () => [makeLink({ id: '1', captureStatus: status })],
+        () => status,
+      );
 
       const { result } = renderHook(() => useInfiniteLinks(), { wrapper });
 
-      await waitFor(() => expect(result.current.isSuccess).toBe(true));
-      expect(fetch).toHaveBeenCalledTimes(1);
-
-      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2), { timeout: 3000 });
+      await waitFor(() => expect(rowCalls()).toBe(2), { timeout: 3000 });
+      expect(urls()).toContain('/api/links/1?textOffset=0&textLimit=1');
+      expect(listCalls()).toBe(1);
+      status = 'full';
+      await waitFor(
+        () => expect(result.current.data?.pages[0]?.links[0]?.captureStatus).toBe('full'),
+        { timeout: 3000 },
+      );
+      const settledCalls = vi.mocked(fetch).mock.calls.length;
+      await wait(1800);
+      expect(listCalls()).toBe(2);
+      expect(vi.mocked(fetch).mock.calls.length).toBe(settledCalls);
     });
 
-    it('stops polling once every cached link has settled to full', async () => {
-      const fullPage = { links: [makeLink({ id: '1', captureStatus: 'full' })] };
-      vi.mocked(fetch).mockResolvedValue(jsonResponse(fullPage));
+    it('refetches the list and stops when the polled row is gone', async () => {
+      let rows = [enriching('1')];
+      vi.mocked(fetch).mockImplementation(async (input) => {
+        if (String(input) === '/api/links') return jsonResponse({ links: rows });
+        rows = [];
+        return jsonResponse({ error: 'not_found', message: 'No link' }, 404);
+      });
 
       const { result } = renderHook(() => useInfiniteLinks(), { wrapper });
 
-      await waitFor(() => expect(result.current.isSuccess).toBe(true));
-      expect(fetch).toHaveBeenCalledTimes(1);
-
-      // Give a full 1500ms+ window a chance to have fired a poll — it must not have.
-      await new Promise((resolve) => setTimeout(resolve, 1800));
-      expect(fetch).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(result.current.data?.pages[0]?.links).toEqual([]), {
+        timeout: 3000,
+      });
+      await wait(1800);
+      expect(rowCalls()).toBe(1);
+      expect(listCalls()).toBe(2);
     });
 
-    it('stops polling once a previously-enriching link across pages settles (multi-page cache)', async () => {
-      const page1Enriching = { links: [makeLink({ id: '1', captureStatus: 'enriching' })] };
-      const page1Full = { links: [makeLink({ id: '1', captureStatus: 'full' })] };
-      vi.mocked(fetch)
-        .mockResolvedValueOnce(jsonResponse(page1Enriching))
-        .mockResolvedValue(jsonResponse(page1Full));
+    it('stops polling when the session ends and starts again after a refetch', async () => {
+      let signedIn = false;
+      vi.mocked(fetch).mockImplementation(async (input) => {
+        if (String(input) === '/api/links') return jsonResponse({ links: [enriching('1')] });
+        return signedIn
+          ? jsonResponse({ link: makeLink({ captureStatus: 'enriching' }) })
+          : jsonResponse({ error: 'unauthorized', message: 'Log in' }, 401);
+      });
+      const { result } = renderHook(
+        () => ({ list: useInfiniteLinks(), client: useQueryClient() }),
+        { wrapper },
+      );
+
+      await waitFor(() => expect(rowCalls()).toBe(1));
+      await wait(1800);
+      expect(rowCalls()).toBe(1);
+
+      signedIn = true;
+      await act(() => result.current.client.invalidateQueries());
+      await waitFor(() => expect(rowCalls()).toBeGreaterThan(2), { timeout: 3000 });
+    });
+
+    it('does not poll each row when more than five are enriching', async () => {
+      serve(
+        () => ['1', '2', '3', '4', '5', '6'].map(enriching),
+        () => 'enriching',
+      );
 
       const { result } = renderHook(() => useInfiniteLinks(), { wrapper });
 
       await waitFor(() => expect(result.current.isSuccess).toBe(true));
-      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2), { timeout: 3000 });
+      await wait(1800);
+      expect(rowCalls()).toBe(0);
+      expect(listCalls()).toBe(1);
+    });
 
-      // Now settled to full — no third poll should ever land.
-      const callsAfterSettle = vi.mocked(fetch).mock.calls.length;
-      await new Promise((resolve) => setTimeout(resolve, 1800));
-      expect(vi.mocked(fetch).mock.calls.length).toBe(callsAfterSettle);
+    it('never asks the server about a placeholder row', async () => {
+      vi.mocked(fetch).mockImplementation(async (_input, init) =>
+        init?.method === 'POST' ? new Promise<Response>(() => {}) : jsonResponse({ links: [] }),
+      );
+      const { result } = renderHook(
+        () => ({ list: useInfiniteLinks(), capture: useCaptureLink() }),
+        { wrapper },
+      );
+      await waitFor(() => expect(result.current.list.isSuccess).toBe(true));
+
+      act(() => result.current.capture.mutate({ url: 'https://example.com' }));
+
+      await waitFor(() => expect(result.current.list.data?.pages[0]?.links).toHaveLength(1));
+      await wait(200);
+      expect(rowCalls()).toBe(0);
     });
   });
 });
@@ -307,8 +382,11 @@ describe('useLinksByTag', () => {
     const { result } = renderHook(() => useLinksByTag('frontend'), { wrapper });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(fetch).toHaveBeenCalledWith('/api/links?tag=frontend', { credentials: 'include' });
-    expect(result.current.data).toEqual(response);
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/links?tag=frontend',
+      expect.objectContaining({ credentials: 'include' }),
+    );
+    expect(result.current.data?.pages).toEqual([response]);
   });
 
   it('uses a distinct query key from queryKeys.links({ tag }) (regression: cache-shape collision, plan 024 review)', () => {
@@ -343,25 +421,10 @@ describe('useLinksByTag', () => {
     await waitFor(() => expect(infinite.result.current.isSuccess).toBe(true));
     await waitFor(() => expect(tagOnly.result.current.isSuccess).toBe(true));
 
-    // The infinite query's OWN cache entry (queryKeys.links({tag})) is
-    // InfiniteData-shaped (has `pages`) — proves useLinksByTag's write never
-    // landed on useInfiniteLinks's key and clobbered it into a bare
-    // LinksResponse (the pre-fix crash: useListView.ts's `data?.pages.flatMap`
-    // would throw on a clobbered entry).
-    const infiniteCacheEntry = queryClient.getQueryData<{ pages?: unknown }>(
-      queryKeys.links({ tag: 'frontend' }),
-    );
-    expect(infiniteCacheEntry?.pages).toBeDefined();
-    expect(Array.isArray(infiniteCacheEntry?.pages)).toBe(true);
-
-    // The tag-only query's OWN cache entry (queryKeys.tagOnlyList) is a bare
-    // LinksResponse — no `pages` field, proves it never wrote INTO the
-    // infinite query's key either.
-    const tagOnlyCacheEntry = queryClient.getQueryData<{ pages?: unknown; links?: unknown }>(
-      queryKeys.tagOnlyList('frontend'),
-    );
-    expect(tagOnlyCacheEntry?.pages).toBeUndefined();
-    expect(tagOnlyCacheEntry?.links).toBeDefined();
+    // Each hook reads back one page from its own entry.
+    for (const key of [queryKeys.links({ tag: 'frontend' }), queryKeys.tagOnlyList('frontend')]) {
+      expect(queryClient.getQueryData<InfiniteData<LinksResponse>>(key)?.pages).toEqual([page]);
+    }
 
     // Sanity: the two keys are genuinely distinct entries in the cache, not
     // the same object read twice.
@@ -385,10 +448,13 @@ describe('useSearchLinks', () => {
     const { result } = renderHook(() => useSearchLinks('typescript'), { wrapper });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data).toEqual(response);
-    expect(fetch).toHaveBeenCalledWith('/api/links/search?q=typescript', {
-      credentials: 'include',
-    });
+    expect(result.current.data?.pages).toEqual([response]);
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/links/search?q=typescript',
+      expect.objectContaining({
+        credentials: 'include',
+      }),
+    );
   });
 
   it('is disabled (never fetches) for an empty/blank query', () => {
@@ -403,7 +469,10 @@ describe('useSearchLinks', () => {
     const { result } = renderHook(() => useSearchLinks('  hooks  '), { wrapper });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(fetch).toHaveBeenCalledWith('/api/links/search?q=hooks', { credentials: 'include' });
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/links/search?q=hooks',
+      expect.objectContaining({ credentials: 'include' }),
+    );
   });
 
   it('an empty result set resolves cleanly (the "nothing found" case)', async () => {
@@ -413,7 +482,7 @@ describe('useSearchLinks', () => {
     const { result } = renderHook(() => useSearchLinks('nosuchtermxyz'), { wrapper });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data?.results).toEqual([]);
+    expect(result.current.data?.pages[0]?.results).toEqual([]);
   });
 
   it('re-enables and fetches when the query goes from blank to non-blank', async () => {
@@ -428,9 +497,12 @@ describe('useSearchLinks', () => {
 
     rerender({ q: 'typescript' });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(fetch).toHaveBeenCalledWith('/api/links/search?q=typescript', {
-      credentials: 'include',
-    });
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/links/search?q=typescript',
+      expect.objectContaining({
+        credentials: 'include',
+      }),
+    );
   });
 });
 
@@ -1032,8 +1104,11 @@ describe('useTrashList', () => {
 
     expect(result.current.isLoading).toBe(true);
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data).toEqual(trash);
-    expect(fetch).toHaveBeenCalledWith('/api/trash', { credentials: 'include' });
+    expect(result.current.data?.pages).toEqual([trash]);
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/trash',
+      expect.objectContaining({ credentials: 'include' }),
+    );
   });
 
   it('does NOT fetch when enabled: false (the command palette gates this to trash scope)', async () => {
@@ -1091,8 +1166,9 @@ describe('useRestoreLink', () => {
 
   it('optimistically removes the row from the trash cache before the server responds', async () => {
     const { queryClient, RestoreWrapper } = makeWrapper();
-    const existing: TrashResponse = {
-      links: [makeTrashLink({ id: 'target' }), makeTrashLink({ id: 'keep' })],
+    const existing: InfiniteData<TrashResponse> = {
+      pages: [{ links: [makeTrashLink({ id: 'target' }), makeTrashLink({ id: 'keep' })] }],
+      pageParams: [undefined],
     };
     queryClient.setQueryData(queryKeys.trash(), existing);
 
@@ -1105,14 +1181,17 @@ describe('useRestoreLink', () => {
     });
 
     await waitFor(() => {
-      const cache = queryClient.getQueryData<TrashResponse>(queryKeys.trash());
-      expect(cache?.links.map((l) => l.id)).toEqual(['keep']);
+      const cache = queryClient.getQueryData<InfiniteData<TrashResponse>>(queryKeys.trash());
+      expect(cache?.pages[0]?.links.map((l) => l.id)).toEqual(['keep']);
     });
   });
 
   it('re-inserts the row if the restore call fails', async () => {
     const { queryClient, RestoreWrapper } = makeWrapper();
-    const existing: TrashResponse = { links: [makeTrashLink({ id: 'target' })] };
+    const existing: InfiniteData<TrashResponse> = {
+      pages: [{ links: [makeTrashLink({ id: 'target' })] }],
+      pageParams: [undefined],
+    };
     queryClient.setQueryData(queryKeys.trash(), existing);
 
     vi.mocked(fetch).mockResolvedValueOnce(
@@ -1126,8 +1205,8 @@ describe('useRestoreLink', () => {
     });
 
     await waitFor(() => expect(result.current.isError).toBe(true));
-    const cache = queryClient.getQueryData<TrashResponse>(queryKeys.trash());
-    expect(cache?.links.map((l) => l.id)).toEqual(['target']);
+    const cache = queryClient.getQueryData<InfiniteData<TrashResponse>>(queryKeys.trash());
+    expect(cache?.pages[0]?.links.map((l) => l.id)).toEqual(['target']);
   });
 
   it('invalidates trash/links/counts/tags on settle (restoring un-trashes a link)', async () => {
@@ -1187,7 +1266,10 @@ describe('useDeleteNow', () => {
 
   it('optimistically removes the row from the trash cache before the server responds', async () => {
     const { queryClient, DeleteWrapper } = makeWrapper();
-    const existing: TrashResponse = { links: [makeTrashLink({ id: 'target' })] };
+    const existing: InfiniteData<TrashResponse> = {
+      pages: [{ links: [makeTrashLink({ id: 'target' })] }],
+      pageParams: [undefined],
+    };
     queryClient.setQueryData(queryKeys.trash(), existing);
 
     vi.mocked(fetch).mockImplementationOnce(() => new Promise(() => {}));
@@ -1199,14 +1281,17 @@ describe('useDeleteNow', () => {
     });
 
     await waitFor(() => {
-      const cache = queryClient.getQueryData<TrashResponse>(queryKeys.trash());
-      expect(cache?.links).toHaveLength(0);
+      const cache = queryClient.getQueryData<InfiniteData<TrashResponse>>(queryKeys.trash());
+      expect(cache?.pages[0]?.links).toHaveLength(0);
     });
   });
 
   it('re-inserts the row if the delete call fails (the delete never actually happened)', async () => {
     const { queryClient, DeleteWrapper } = makeWrapper();
-    const existing: TrashResponse = { links: [makeTrashLink({ id: 'target' })] };
+    const existing: InfiniteData<TrashResponse> = {
+      pages: [{ links: [makeTrashLink({ id: 'target' })] }],
+      pageParams: [undefined],
+    };
     queryClient.setQueryData(queryKeys.trash(), existing);
 
     vi.mocked(fetch).mockResolvedValueOnce(
@@ -1220,8 +1305,8 @@ describe('useDeleteNow', () => {
     });
 
     await waitFor(() => expect(result.current.isError).toBe(true));
-    const cache = queryClient.getQueryData<TrashResponse>(queryKeys.trash());
-    expect(cache?.links.map((l) => l.id)).toEqual(['target']);
+    const cache = queryClient.getQueryData<InfiniteData<TrashResponse>>(queryKeys.trash());
+    expect(cache?.pages[0]?.links.map((l) => l.id)).toEqual(['target']);
   });
 
   it('invalidates trash/counts on settle', async () => {

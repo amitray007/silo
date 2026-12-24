@@ -59,6 +59,7 @@ describe('runQuietCapture', () => {
       title: 'Example',
       url: 'https://example.com',
       linkId: 'new-id',
+      note: '',
       tags: [],
     });
   });
@@ -69,7 +70,7 @@ describe('runQuietCapture', () => {
         id: 'existing-id',
         url: 'https://example.com',
         title: 'Example',
-        notes: null,
+        notes: 'kept',
         tags: [],
       },
       deduped: true,
@@ -84,6 +85,7 @@ describe('runQuietCapture', () => {
       title: 'Example',
       url: 'https://example.com',
       linkId: 'existing-id',
+      note: 'kept',
       tags: [],
     });
   });
@@ -99,6 +101,7 @@ describe('runQuietCapture', () => {
       title: 'Could not reach silo',
       url: 'https://example.com',
       linkId: '',
+      note: '',
       tags: [],
     });
   });

@@ -40,6 +40,7 @@
 
 import { verifyAccessToken } from '@silo/core';
 import type { Context, Next } from 'hono';
+import { csrfFailure } from './csrf.js';
 import { bearerToken, readTokenEnv, timingSafeEqual } from './token-auth.js';
 
 /** Reads `SILO_API_TOKEN` fresh from the environment on every call — see
@@ -61,7 +62,7 @@ type IngestAuthResult =
  * ASYNC (access-tokens slice, U2): now also accepts a non-revoked DB-backed
  * access token (`@silo/core`'s `verifyAccessToken`, a hash-lookup — hence the
  * `Promise`), not just the env `SILO_API_TOKEN`. Every caller (`routes/
- * ingest.ts`, `routes/import.ts`) must `await` this.
+ * ingest.ts`, `importAuth` below) must `await` this.
  *
  * DECISION — a valid DB token authorizes ingest EVEN IF `SILO_API_TOKEN` is
  * unset: this deliberately differs from `general-auth.ts`'s general gate,
@@ -119,6 +120,16 @@ export async function ingestTokenAuth(c: Context, next: Next): Promise<Response 
       401,
     );
   }
+  await next();
+  return undefined;
+}
+
+/**
+ * `POST /api/import`: passes every caller `generalTokenAuth` has verified (session, env token, DB
+ * token). On an open instance it takes the CSRF header the web app sends, or an ingest bearer.
+ */
+export async function importAuth(c: Context, next: Next): Promise<Response | undefined> {
+  if (c.get('authKind') === 'open' && csrfFailure(c)) return ingestTokenAuth(c, next);
   await next();
   return undefined;
 }

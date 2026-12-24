@@ -1,4 +1,5 @@
 import type { SourceData } from '@silo/core';
+import { detectSource } from '@silo/core/capture';
 import type { JSDOM } from 'jsdom';
 import { z } from 'zod';
 import { sanitizeReaderContent } from './reader-content.js';
@@ -110,7 +111,7 @@ function descriptionHtml(text: string, videoId: string): string {
 }
 
 export function extractYouTubeWatch(html: string, url: string, dom?: JSDOM) {
-  if (!/^https?:\/\/(?:www\.|m\.)?youtube\.com\//i.test(url)) return undefined;
+  if (detectSource(url).kind !== 'youtube') return undefined;
   const parsed = playerSchema.safeParse(playerJson(html));
   if (!parsed.success) return undefined;
   const details = parsed.data.videoDetails;

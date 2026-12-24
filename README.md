@@ -158,6 +158,8 @@ Notes:
 - The local API listens on loopback only and has no login. It is for you alone.
 - No Docker? Any Postgres with the `vector` extension works. Set `DATABASE_URL` and skip
   `pnpm db:up`. The first migration runs `CREATE EXTENSION vector`.
+- Used an older checkout with Docker? See
+  [Move an old local database](docs/deploy.md#move-an-old-local-database).
 
 ## Connect an agent (MCP)
 

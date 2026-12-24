@@ -56,11 +56,10 @@ function parseInvocationArgs() {
     args: process.argv.slice(2),
     options: { ...GLOBAL_OPTIONS, ...SUBCOMMAND_OPTIONS },
     allowPositionals: true,
-    strict: false,
   });
 }
 
-/** The parsed CLI invocation — everything a subcommand handler needs, already resolved (connection, positionals, flag values). Building this once in `main` (rather than re-parsing per-case) is what keeps each `case` in `dispatch` a short, single-purpose call. `globals`'s type is DERIVED from `parseInvocationArgs`'s actual return (not hand-declared) — `strict: false` widens every option's value to include `string` (an unrecognized flag parses as a string), so a hand-written type here would drift from what `parseArgs` really returns. */
+/** The parsed CLI invocation: what a subcommand handler needs, already resolved. */
 type Invocation = {
   command: string;
   rest: string[];
@@ -75,11 +74,11 @@ async function handleCapture(inv: Invocation): Promise<void> {
   if (!url) throw new Error('Usage: silo capture <url> [--note <text>] [--tag <t>]... [--wait]');
   const options: Parameters<typeof runCapture>[1] = {
     url,
-    tags: (inv.globals.tag as string[] | undefined) ?? [],
+    tags: inv.globals.tag ?? [],
     wait: Boolean(inv.globals.wait),
     json: inv.json,
   };
-  if (inv.globals.note !== undefined) options.note = inv.globals.note as string;
+  if (inv.globals.note !== undefined) options.note = inv.globals.note;
   await runCapture(inv.client, options);
 }
 
@@ -89,11 +88,18 @@ async function handleSearch(inv: Invocation): Promise<void> {
   await runSearch(inv.client, { query, json: inv.json });
 }
 
+function parseLimit(value: string): number {
+  if (!/^[1-9]\d*$/.test(value)) {
+    throw new Error(`--limit must be a positive integer, not "${value}".`);
+  }
+  return Number(value);
+}
+
 async function handleList(inv: Invocation): Promise<void> {
   const options: Parameters<typeof runList>[1] = { json: inv.json };
-  const tag = (inv.globals.tag as string[] | undefined)?.[0];
+  const tag = inv.globals.tag?.[0];
   if (tag !== undefined) options.tag = tag;
-  if (inv.globals.limit !== undefined) options.limit = Number(inv.globals.limit);
+  if (inv.globals.limit !== undefined) options.limit = parseLimit(inv.globals.limit);
   await runList(inv.client, options);
 }
 
@@ -129,7 +135,7 @@ async function handleIngest(inv: Invocation): Promise<void> {
     // `parseArgs` — see `SUBCOMMAND_OPTIONS`), so either flag being set wins.
     resend: Boolean(inv.globals.resend) || Boolean(inv.globals.force),
   };
-  if (inv.globals.limit !== undefined) options.limit = Number(inv.globals.limit);
+  if (inv.globals.limit !== undefined) options.limit = parseLimit(inv.globals.limit);
   await runIngestX(inv.client, options);
 }
 
@@ -160,8 +166,8 @@ async function main(): Promise<void> {
   }
 
   const flags: { baseUrl?: string; token?: string } = {};
-  if (globals['base-url'] !== undefined) flags.baseUrl = globals['base-url'] as string;
-  if (globals.token !== undefined) flags.token = globals.token as string;
+  if (globals['base-url'] !== undefined) flags.baseUrl = globals['base-url'];
+  if (globals.token !== undefined) flags.token = globals.token;
   const connection = await resolveConnection(flags);
 
   await dispatch({

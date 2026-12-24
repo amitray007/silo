@@ -1,11 +1,20 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../api/hooks';
 import type { SettingsMap } from '../api/types';
 import { layoutMedia } from '../lib/breakpoints';
+import { useEscapeLayer } from '../lib/useEscapeLayer';
 import {
   githubSourceData,
   hackerNewsSourceData,
@@ -472,6 +481,64 @@ describe('CommandPalette', () => {
     await waitFor(() => expect((input as HTMLInputElement).value).toBe('#frontend '));
   });
 
+  it.each(['dialog', 'alertdialog'])('⌘K and / do nothing while a %s is open', async (role) => {
+    mockFetchByPath({ '/api/links': { links: [] }, '/api/tags': { tags: [] } });
+    await renderPalette();
+    const dialog = document.body.appendChild(document.createElement('div'));
+    dialog.setAttribute('role', role);
+    pressCmdK();
+    fireEvent.keyDown(document, { key: '/' });
+    expect(screen.queryByRole('combobox')).toBeNull();
+    dialog.remove();
+    pressCmdK();
+    expect(screen.getByRole('combobox')).toBeDefined();
+  });
+
+  it('one Escape closes the palette and leaves the layer under it open', async () => {
+    mockFetchByPath({ '/api/links': { links: [] }, '/api/tags': { tags: [] } });
+    const closeUnder = vi.fn();
+    renderHook(() => useEscapeLayer(true, closeUnder));
+    await renderPalette();
+    pressCmdK();
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(closeUnder).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['the library', '/', '/api/links/search?q=page', 'results'],
+    ['a tag', '/tags/react', '/api/links?tag=react', 'links'],
+    ['Trash', '/trash', '/api/trash/search?q=page', 'results'],
+    ['a feed', '/feeds/f1', '/api/feeds/f1/search?q=page', 'results'],
+  ])(
+    'Show more loads the next page of %s and selects its first row',
+    async (_, route, path, key) => {
+      const first = makeTrashLink({ id: '1', title: 'First page row' });
+      const second = makeTrashLink({ id: '2', title: 'Second page row' });
+      mockFetchByPath({
+        [`${path}&cursor=next`]: { [key]: [second] },
+        [path]: { [key]: [first], nextCursor: 'next' },
+        '/api/tags': { tags: [] },
+        '/api/feeds/f1/posts': { links: [] },
+        '/api/feeds/f1': { feed },
+        '/api/feeds': { feeds: [] },
+      });
+      await renderPalette(route);
+      pressCmdK();
+      if (path.includes('q=page')) {
+        fireEvent.change(screen.getByRole('combobox'), { target: { value: 'page' } });
+      }
+      await screen.findByText('First page row');
+      expect(screen.getByText('Showing the first 1')).toBeDefined();
+      fireEvent.click(optionRowFor('Show more'));
+      await screen.findByText('Second page row');
+      await waitFor(() =>
+        expect(optionRowFor('Second page row').getAttribute('aria-selected')).toBe('true'),
+      );
+      expect(screen.queryByText('Show more')).toBeNull();
+    },
+  );
+
   it('Escape closes the palette', async () => {
     mockFetchByPath({ '/api/tags': { tags: [] }, '/api/links': { links: [] } });
     await renderPalette();
@@ -737,6 +804,13 @@ describe('CommandPalette', () => {
    * library's.
    */
   describe('page scoping (library vs trash vs tag)', () => {
+    it('scopes to a tag whose name holds a percent sign', async () => {
+      mockFetchByPath({ '/api/tags': { tags: [] }, '/api/links': { links: [] } });
+      await renderPalette('/tags/100%25');
+      pressCmdK();
+      expect(screen.getByRole('combobox').getAttribute('placeholder')).toBe('Search #100%…');
+    });
+
     it('on the Library route (/), an empty query shows recent LIBRARY links via GET /api/links (unscoped)', async () => {
       mockFetchByPath({
         '/api/tags': { tags: [] },
@@ -1542,4 +1616,28 @@ it('refreshes stale recents on each open without refetching 25 cached pages', as
   view.unmount();
   client.clear();
   vi.unstubAllGlobals();
+});
+
+describe('CommandPalette search failure', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('says the search failed, not that nothing matched, and retries', async () => {
+    mockFetchByPath({ '/api/tags': { tags: [] }, '/api/links?': { links: [] } });
+    await renderPalette();
+    fireEvent.keyDown(document, { key: 'k', metaKey: true });
+    fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'react' } });
+
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    expect(screen.getByText('Search failed')).toBeDefined();
+    expect(screen.queryByText('No results')).toBeNull();
+
+    mockFetchByPath({ '/api/tags': { tags: [] }, '/api/links/search': { results: [] } });
+    fireEvent.click(retry);
+    await screen.findByText('No results');
+  });
 });

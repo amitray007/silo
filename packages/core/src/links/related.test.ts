@@ -139,14 +139,8 @@ describeIfPg('findRelated (integration, U3)', () => {
   });
 
   it('HIGH-finding regression: a stopword title term does NOT trigram-flood unrelated substring matches', async () => {
-    // Before the ftsOnly fix, findRelated's per-term search ran through the
-    // full union path, whose trigram substring side is always-on and NOT
-    // stopword-aware: the seed's title term 'the' would issue an unfiltered
-    // `ILIKE '%the%'`, matching ANY row containing that substring anywhere
-    // (e.g. 'wEATHEr', 'togeTHEr') regardless of topical relevance. FTS-only
-    // matching empties out a pure-stopword term instead (to_tsquery('english',
-    // 'the') has no lexemes), so it contributes zero candidates for 'the' —
-    // the unrelated row must never appear via that noise.
+    // A substring match on 'the' would hit 'weather' or 'together'. Full text drops the stopword,
+    // so it adds no candidates.
     const seed = await ops.createLink({
       url: 'https://example.com/related-stopword-seed',
       sourceKind: 'link',

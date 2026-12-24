@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { postgresReachable } from '@silo/db/test-support/disposable-database';
 import { sql } from 'drizzle-orm';
 import type { drizzle } from 'drizzle-orm/node-postgres';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { Client } from 'pg';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { setupPgHarness } from '../test-support/pg-harness.js';
 import type * as LinksOps from './links.js';
 
@@ -355,33 +356,6 @@ describeIfPg('links operations (integration)', () => {
       const withB = await ops.list({ tag: 'racer-b' });
       expect(withA.links.map((l) => l.id)).toContain(a.id);
       expect(withB.links.map((l) => l.id)).toContain(a.id);
-    });
-  });
-
-  describe('createLink — ok:false urls are never deduped', () => {
-    it('creates two separate rows for two saves of an unnormalizable/unsafe url', async () => {
-      const rawUrl = 'javascript:alert(1)';
-      const first = await ops.createLink({ url: rawUrl, sourceKind: 'link' });
-      const second = await ops.createLink({ url: rawUrl, sourceKind: 'link' });
-
-      expect(second.id).not.toBe(first.id);
-      // The raw, unmodified url is always preserved in `url` (the display
-      // column) regardless of `ok`.
-      expect(first.url).toBe(rawUrl);
-      expect(second.url).toBe(rawUrl);
-      // `canonical_url` is a pure internal dedup key for ok:false rows —
-      // documented policy disambiguates it (see links.ts createLink doc
-      // comment) so two undeduped rows never collide on the partial-unique
-      // index. It is never matched/looked-up, so its exact stored form is
-      // an implementation detail; assert only that it's never used to merge
-      // the two rows together (already covered by the id assertion above)
-      // and that it still starts with the raw url.
-      expect(first.canonicalUrl.startsWith(rawUrl)).toBe(true);
-      expect(second.canonicalUrl.startsWith(rawUrl)).toBe(true);
-      expect(first.canonicalUrl).not.toBe(second.canonicalUrl);
-
-      // findByCanonicalUrl must never match an ok:false url either.
-      expect(await ops.findByCanonicalUrl(rawUrl)).toBeNull();
     });
   });
 
@@ -756,22 +730,17 @@ describeIfPg('links operations (integration)', () => {
       expect(ids).not.toContain(unrelated.id);
     });
 
-    // `canonicalize()` (normalize-url/WHATWG URL) punycode/percent-encodes
-    // non-ASCII hosts and paths for any `ok: true` url, so a normal saved
-    // link never carries literal unicode bytes in `canonical_url` — the
-    // unicode-split fix is only observable end-to-end via the `ok: false`
-    // fallback path, which preserves the raw input verbatim (see
-    // `createLink`'s `storedCanonicalUrl` and the "ok:false urls are never
-    // deduped" tests above). A non-http(s) scheme forces `ok: false` while
-    // keeping the unicode text intact, which also exercises the `#unsafe-`
-    // stripping fix in the same test: the marker must not leak into search,
-    // and the raw unicode word before it must still be found.
-    it('finds an ok:false link by a unicode word in its raw url, and the #unsafe- marker never leaks (IDN split + fragment-strip fixes)', async () => {
+    // Rows saved before unparseable urls were rejected keep the raw text in
+    // `canonical_url` with an `#unsafe-` marker: the text is searchable, the marker is not.
+    it('finds such an older row by a unicode word, and the #unsafe- marker never leaks', async () => {
       const idnMatch = await ops.createLink({
-        url: 'ftp://bücher.example.de/kaffee',
+        url: 'https://example.com/older-row',
         title: 'an unrelated title',
         sourceKind: 'link',
       });
+      await rawDb.execute(
+        sql`update links set canonical_url = 'ftp://bücher.example.de/kaffee#unsafe-x' where id = ${idnMatch.id}`,
+      );
       const unrelated = await ops.createLink({
         url: 'https://example.com/idn-search-unrelated',
         title: 'a completely different link',
@@ -3010,5 +2979,126 @@ describeIfPg('links operations (integration)', () => {
       expect(windowed?.extractedText).toBe('');
       expect(windowed?.extractedTextLength).toBe(0);
     });
+  });
+
+  it('stores a blank edited title as no title, open to enrichment again', async () => {
+    const link = await ops.createLink({
+      url: 'https://example.com/blank-title',
+      sourceKind: 'link',
+    });
+    await ops.editLink(link.id, { title: 'Mine' });
+    const edited = await ops.editLink(link.id, { title: '   ' });
+    expect(edited).toMatchObject({ title: null, titleSource: 'page' });
+  });
+
+  it('stores a bare host with https:// and rejects input that is not a web address', async () => {
+    const link = await ops.createLink({ url: '  example.com/bare ', sourceKind: 'link' });
+    expect(link.url).toBe('https://example.com/bare');
+    const local = await ops.createLink({ url: 'http://nas:8080/wiki', sourceKind: 'link' });
+    expect(local.url).toBe('http://nas:8080/wiki');
+    for (const url of ['not a url', 'javascript:alert(1)', 'nodot', ''])
+      await expect(ops.createLink({ url, sourceKind: 'link' })).rejects.toThrow('http(s)');
+  });
+
+  it('replaces a stored url that does not parse when the link is saved again', async () => {
+    const link = await ops.createLink({ url: 'https://example.com/repair', sourceKind: 'link' });
+    await rawDb.execute(sql`update links set url = 'example.com/repair' where id = ${link.id}`);
+    const merged = await ops.createLink({ url: 'example.com/repair', sourceKind: 'link' });
+    expect(merged).toMatchObject({ id: link.id, url: 'https://example.com/repair' });
+  });
+
+  /** Runs `write` while another connection holds an uncommitted edit of the row, then commits it. */
+  async function editDuring(id: string, write: () => Promise<unknown>): Promise<void> {
+    const editor = new Client({ connectionString: harness.databaseUrl() });
+    await editor.connect();
+    try {
+      await editor.query('begin');
+      await editor.query("update links set notes = 'edited meanwhile' where id = $1", [id]);
+      const pending = write();
+      await vi.waitFor(async () => {
+        const waiting = await rawDb.execute(
+          sql`select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
+        );
+        expect(waiting.rows).not.toHaveLength(0);
+      });
+      await editor.query('commit');
+      await pending;
+    } finally {
+      await editor.end();
+    }
+  }
+
+  it('keeps an edit that commits while a re-save waits for the row', async () => {
+    const url = 'https://example.com/held-resave';
+    const { id } = await ops.createLink({ url, sourceKind: 'link' });
+
+    await editDuring(id, () => ops.createLink({ url, sourceKind: 'link' }));
+
+    expect((await ops.getById(id))?.notes).toBe('edited meanwhile');
+  });
+
+  it('keeps an edit that commits while a restore waits to merge into the live row', async () => {
+    const url = 'https://example.com/held-restore';
+    const trashed = await ops.createLink({ url, sourceKind: 'link' });
+    await ops.softDelete(trashed.id);
+    const live = await rawDb.execute<{ id: string }>(
+      sql`insert into links (url, canonical_url, source_kind) values (${url}, ${url}, 'link') returning id`,
+    );
+    const liveId = live.rows[0]?.id ?? '';
+
+    await editDuring(liveId, () => ops.restore(trashed.id));
+
+    expect((await ops.getById(liveId))?.notes).toBe('edited meanwhile');
+  });
+
+  it('saves, dedups and finds a url too long for a plain btree entry', async () => {
+    const token = Array.from({ length: 140 }, () => randomUUID()).join('');
+    const url = `https://example.com/signed?token=${token}`;
+
+    const first = await ops.createLink({ url, sourceKind: 'link' });
+    const again = await ops.createLink({ url, sourceKind: 'link' });
+
+    expect(again.id).toBe(first.id);
+    expect((await ops.findByCanonicalUrl(url))?.id).toBe(first.id);
+  });
+
+  it('adds a note that is only part of an existing one, and skips a repeated note', async () => {
+    const save = (notes: string) =>
+      ops.createLink({ url: 'https://example.com/note-blocks', sourceKind: 'link', notes });
+    await save('read this later');
+    await save('read this');
+    expect((await save('read this')).notes).toBe('read this later\n\nread this');
+  });
+
+  it('saves links that share new tags in opposite orders at the same time', async () => {
+    const saves = Array.from({ length: 20 }, (_, i) => {
+      const names = Array.from({ length: 6 }, (_, n) => `order-${Math.floor(i / 2)}-${n}`);
+      return ops.createLink({
+        url: `https://example.com/tag-order/${i}`,
+        sourceKind: 'link',
+        tags: i % 2 ? names.reverse() : names,
+      });
+    });
+    await expect(Promise.all(saves)).resolves.toHaveLength(20);
+  });
+
+  it('merges a hash route into a row stored without its fragment, for the exact address', async () => {
+    const url = `https://example.com/app-${randomUUID()}/#/inbox`;
+    const old = await ops.createLink({ url, sourceKind: 'link' });
+    await rawDb.execute(
+      sql`update links set canonical_url = split_part(canonical_url, '/#', 1) where id = ${old.id}`,
+    );
+    expect((await ops.createLink({ url, sourceKind: 'link' })).id).toBe(old.id);
+    expect((await ops.findByCanonicalUrl(url))?.id).toBe(old.id);
+    const other = await ops.createLink({ url: `${url}/2`, sourceKind: 'link' });
+    expect(other.id).not.toBe(old.id);
+  });
+
+  it('does not repeat a stored note that has spaces around it', async () => {
+    const save = (notes = '') =>
+      ops.createLink({ url: 'https://example.com/note-spaces', sourceKind: 'link', notes });
+    const link = await save();
+    await ops.editLink(link.id, { notes: ' kept ' });
+    expect((await save('kept')).notes).toBe(' kept ');
   });
 });

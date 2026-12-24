@@ -266,6 +266,14 @@ describe('page viewer shared fetch', () => {
     });
     expect(fetch).toHaveBeenCalledTimes(2);
   });
+  it('serves an http link from the copy on an https origin, though the page redirects to https', async () => {
+    const { view, fetch } = setup();
+    fetch.mockResolvedValue(success({ html: `<p>${'word '.repeat(100)}</p>` }));
+    const frame = async (url: string, origin: string) =>
+      (await view({ id: origin, url, origin, signal: new AbortController().signal })).frame.mode;
+    expect(await frame('http://publisher.test/a', 'https://silo.test')).toBe('view');
+    expect(await frame('http://publisher.test/a', 'http://silo.test')).toBe('direct');
+  });
 });
 
 describe('page viewer cancellation and transform occupancy', () => {

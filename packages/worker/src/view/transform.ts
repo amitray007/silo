@@ -1,5 +1,6 @@
 import createDOMPurify from 'dompurify';
 import { JSDOM, VirtualConsole } from 'jsdom';
+import { srcsetCandidates } from '../extract/srcset.js';
 import { type CssToken, cssImports, cssTokens } from './css-tokens.js';
 
 const TAGS = [
@@ -182,14 +183,11 @@ function resolveCssToken(token: CssToken, base: string, importTarget: boolean): 
 
 function resolveSrcset(raw: string, base: string): string {
   // Data URLs contain commas; src itself supports raster data images. Keep srcset HTTP-only.
-  return raw
-    .split(',')
-    .flatMap((part) => {
-      const [source, descriptor, ...extra] = part.trim().split(/\s+/);
-      if (!source || extra.length || (descriptor && !/^(?:\d+w|\d+(?:\.\d+)?x)$/.test(descriptor)))
-        return [];
-      const url = resolveUrl(source, base);
-      return url ? [`${url}${descriptor ? ` ${descriptor}` : ''}`] : [];
+  return srcsetCandidates(raw)
+    .flatMap(({ url, descriptor }) => {
+      if (descriptor && !/^(?:\d+w|\d+(?:\.\d+)?x)$/.test(descriptor)) return [];
+      const resolved = resolveUrl(url, base);
+      return resolved ? [`${resolved}${descriptor ? ` ${descriptor}` : ''}`] : [];
     })
     .join(', ');
 }

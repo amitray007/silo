@@ -49,4 +49,11 @@ describe('YouTube watch-page JSON', () => {
     ).toBe('a } "quoted" { b');
     expect(extractYouTubeWatch(page({}), 'https://other.test')).toBeUndefined();
   });
+  it('reads a YouTube Music watch page', () => {
+    const result = extractYouTubeWatch(
+      page({ videoDetails: { videoId: 'abcdefghijk', shortDescription: 'A song' } }),
+      'https://music.youtube.com/watch?v=abcdefghijk',
+    );
+    expect(result?.text).toBe('A song');
+  });
 });

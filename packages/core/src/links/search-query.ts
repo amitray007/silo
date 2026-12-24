@@ -3,14 +3,15 @@ import { asc, desc, eq, sql } from 'drizzle-orm';
 import {
   decodeSearchCursor,
   effectiveLimit,
-  encodeSearchCursor,
   hydrateTags,
   type LinkSummary,
   type LinkSummaryWithTags,
   listColumns,
+  nextSearchCursor,
   type PageParams,
 } from './pagination.js';
 import { librarySearchSource } from './search-candidates.js';
+import { splitUrlTerm, splitUrlTerms } from './search-terms.js';
 
 /**
  * Shared query-building + query-running helpers for link search
@@ -37,22 +38,12 @@ import { librarySearchSource } from './search-candidates.js';
  */
 
 /**
- * Strip C0 control characters (U+0000 through U+001F) from a raw search
- * query — a bare NUL byte (or any other C0 control char) makes Postgres
- * throw `invalid byte sequence for encoding "UTF8": 0x00` when bound as a
- * query parameter, which otherwise surfaces as an unhandled 500 (API) / tool
- * error (MCP) rather than a normal empty/partial result. Applied ONCE, here,
- * before either `buildPrefixTsQuery` or `buildSubstringMatch` ever sees the
- * query — both builders, and everything downstream, only ever operate on
- * sanitized text.
- *
- * Only C0 controls are stripped (not, say, DEL or C1 controls) — that is the
- * documented, narrow fix for the concrete encoding-error class Postgres
- * rejects; broader input normalization is out of scope here.
+ * Replace C0 control characters with spaces: Postgres rejects a bound NUL byte, and a control
+ * character between two words separates them.
  */
 export function sanitizeQuery(query: string): string {
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: deliberately matching C0 controls to strip them (see doc comment).
-  return query.replaceAll(/[\u0000-\u001F]/g, '');
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: deliberately matching C0 controls.
+  return query.replaceAll(/[\u0000-\u001F]/g, ' ');
 }
 
 /**
@@ -93,6 +84,9 @@ export function sanitizeQuery(query: string): string {
  * operator: quoting is what keeps `a & b`, `!`, `(`, `)`, `:*`, `a')--`, etc.
  * from becoming anything other than literal search terms.
  *
+ * A token with URL punctuation (`paulgraham.com`, a slug, a pasted address)
+ * also matches its split words as a phrase, which is how the index stores a URL.
+ *
  * Returns `undefined` when every token strips to empty (empty string,
  * whitespace-only input) — callers must treat that as "no FTS-side match"
  * and, if `buildSubstringMatch` ALSO returns `undefined` for the same input,
@@ -102,12 +96,18 @@ export function buildPrefixTsQuery(query: string): string | undefined {
   const tokens = query.split(/\s+/).filter((token) => token.length > 0);
   if (tokens.length === 0) return undefined;
 
-  const escaped = tokens.map(
-    (token) => `'${token.replaceAll('\\', '\\\\').replaceAll("'", "''")}'`,
-  );
-  const lastIndex = escaped.length - 1;
-  const withPrefix = escaped.map((lexeme, i) => (i === lastIndex ? `${lexeme}:*` : lexeme));
-  return withPrefix.join(' & ');
+  const lastIndex = tokens.length - 1;
+  return tokens.map((token, i) => tokenTsQuery(token, i === lastIndex ? ':*' : '')).join(' & ');
+}
+
+function tokenTsQuery(token: string, suffix: string): string {
+  const whole = `${quoteLexeme(token)}${suffix}`;
+  const split = splitUrlTerm(token);
+  return split ? `(${whole} | ${quoteLexeme(split)}${suffix})` : whole;
+}
+
+function quoteLexeme(text: string): string {
+  return `'${text.replaceAll('\\', '\\\\').replaceAll("'", "''")}'`;
 }
 
 /**
@@ -168,10 +168,15 @@ export function buildSubstringMatch(
   const trimmed = query.trim();
   if (trimmed.length === 0) return undefined;
 
-  const needle = escapeIlikeNeedle(trimmed);
-  const match = sql`${trigramText} ILIKE ${needle} ESCAPE '\\'`;
+  const match = trigramContains(trimmed);
+  const split = splitUrlTerms(trimmed);
+  const eitherMatch = split === trimmed ? match : sql`(${match} OR ${trigramContains(split)})`;
   const similarityRank = sql<number>`similarity(${trigramText}, ${trimmed})`;
-  return { match, similarityRank };
+  return { match: eitherMatch, similarityRank };
+}
+
+function trigramContains(text: string) {
+  return sql`${trigramText} ILIKE ${escapeIlikeNeedle(text)} ESCAPE '\\'`;
 }
 
 // Local aliases for drizzle's branded `SQL`/`SQL<number>` return types, kept
@@ -259,26 +264,41 @@ export type UnionSearchOptions = {
    */
   snippetFor?: (ftsTsQuery: SqlFragment) => SqlTextOrNullFragment;
   /**
-   * When true, suppress the trigram substring side of the union entirely —
-   * match ONLY via the FTS/prefix + tag-vector side. Used by `findRelated`
-   * (agent-navigation U3), whose per-term topical-overlap search must NOT
-   * substring-match (`ILIKE '%term%'`) non-topical fragments: a short/common
-   * term like `the` would otherwise trigram-match `weather`/`together`/almost
-   * every row and flood the overlap aggregation with noise. FTS is stopword-
-   * aware (`to_tsquery('english','the')` is empty → matches nothing), so an
-   * FTS-only search yields topical matches only. Default false (both sides run,
-   * the pre-existing union behavior). When true AND the query has no usable FTS
-   * tokens (e.g. a pure-stopword or empty term), the search matches nothing and
-   * returns an empty page — correct for `findRelated` (a no-signal term
-   * contributes no candidates), never an error.
-   */
-  ftsOnly?: boolean;
-  /**
    * For a selective tag or chronological order, stop after the cheap probe. A common term can
    * then use the tag or date index directly.
    */
   broadProbe?: boolean;
 };
+
+/**
+ * What a query matches, for search and counts alike: the prefix full-text side OR the substring
+ * side. Undefined when the query is blank, which matches nothing.
+ */
+export function buildQueryMatch(query: string, tagVector: SqlFragment) {
+  const sanitized = sanitizeQuery(query);
+  const ftsQueryText = buildPrefixTsQuery(sanitized);
+  const substring: SubstringSide | undefined = buildSubstringMatch(sanitized);
+  const fts: FtsSide | undefined =
+    ftsQueryText === undefined ? undefined : buildFtsSide(ftsQueryText, tagVector);
+  const sides = [fts?.match, substring?.match].filter((side) => side !== undefined);
+  if (sides.length === 0) return undefined;
+  const match = sql`(${sql.join(
+    sides.map((side) => sql`(${side})`),
+    sql` OR `,
+  )})`;
+  return { sanitized, fts, substring, match };
+}
+
+function buildFtsSide(ftsQueryText: string, tagVector: SqlFragment): FtsSide {
+  const tsQuery = sql`to_tsquery('english', ${ftsQueryText})`;
+  const titleRank = sql`ts_rank(${links.searchVector}, ${tsQuery})`;
+  const tagRank = sql`ts_rank(${tagVector}, ${tsQuery})`;
+  return {
+    tsQuery,
+    match: sql`(${links.searchVector} @@ ${tsQuery} OR ${tagVector} @@ ${tsQuery})`,
+    combinedRank: sql<number>`${titleRank} + ${tagRank}`,
+  };
+}
 
 /**
  * Run the union search (search-union rework) against `basePredicate` (the
@@ -305,7 +325,7 @@ export type UnionSearchOptions = {
  * `trigramText` deliberately excludes tag names, same as it excludes
  * `extracted_text`).
  *
- * `query` is sanitized (C0 control chars stripped, `sanitizeQuery`) BEFORE
+ * `query` is sanitized (C0 control chars replaced, `sanitizeQuery`) BEFORE
  * either builder runs — a null byte or other control char can never reach
  * Postgres as a bound parameter and throw an encoding error. If the
  * sanitized query strips to empty/whitespace, `buildPrefixTsQuery` AND
@@ -372,14 +392,6 @@ export type UnionSearchOptions = {
  *     regardless of whether `snippetFor` was even given. In a MIXED query
  *     (both sides present), the snippet is ALSO gated per row to `null` for
  *     any row that matched only via the trigram side (see `resolveSnippet`).
- *   - `ftsOnly` suppresses the trigram substring side entirely (as if
- *     `buildSubstringMatch` had returned `undefined`) — see
- *     `UnionSearchOptions.ftsOnly` for why (`findRelated`'s per-term
- *     topical-overlap search must not substring-match non-topical
- *     fragments). The union collapses to FTS/tag-vector-only: the trigram
- *     disjunct is dropped from the WHERE, its rank term degrades to `0` in
- *     the ORDER BY/`rank` column, and the empty-query early-return fires
- *     whenever the FTS side ALSO has no usable tokens.
  *
  * Callers that omit `options` entirely get byte-for-byte the pre-existing
  * behavior: no extra conditions, relevance-only ordering, `snippet: null`.
@@ -396,62 +408,16 @@ export async function runUnionSearch(
   const cursor = page.cursor !== undefined ? decodeSearchCursor(page.cursor) : undefined;
   const offset = cursor?.offset ?? 0;
 
-  const sanitized = sanitizeQuery(query);
-  const ftsQueryText = buildPrefixTsQuery(sanitized);
-  // findRelated (ftsOnly) suppresses the trigram substring side — see
-  // UnionSearchOptions.ftsOnly. Treat it as absent so the union collapses to
-  // an FTS/tag-vector-only match (topical, stopword-aware) with no ILIKE noise.
-  const substring = options.ftsOnly ? undefined : buildSubstringMatch(sanitized);
-
-  if (ftsQueryText === undefined && substring === undefined) {
-    return { results: [] };
-  }
-
-  // `ftsMatch`/`combinedRank`/`tsQuery` are only built when the FTS side has
-  // usable tokens; `substring` is only built when the trigram side has a
-  // non-empty trimmed query. Each half of the union is independently optional
-  // so a query that strips to something usable for only ONE side never emits
-  // an invalid `... @@ undefined` disjunct — the missing side's term is
-  // simply left out of both the WHERE and the ORDER BY. `tsQuery` is exposed
-  // on the returned object (not just closed over) so `options.snippetFor`
-  // below can build a `ts_headline` against the SAME tsquery the match/rank
-  // terms use, without rebuilding it from `ftsQueryText` a second time.
-  const fts =
-    ftsQueryText === undefined
-      ? undefined
-      : (() => {
-          const tsQuery = sql`to_tsquery('english', ${ftsQueryText})`;
-          const titleRank = sql`ts_rank(${links.searchVector}, ${tsQuery})`;
-          const tagRank = sql`ts_rank(${tagVector}, ${tsQuery})`;
-          return {
-            tsQuery,
-            match: sql`(${links.searchVector} @@ ${tsQuery} OR ${tagVector} @@ ${tsQuery})`,
-            combinedRank: sql<number>`${titleRank} + ${tagRank}`,
-          };
-        })();
-
-  const matchDisjuncts: SqlFragment[] = [];
-  if (fts) matchDisjuncts.push(fts.match);
-  if (substring) matchDisjuncts.push(substring.match);
-  const unionMatch = sql.join(
-    matchDisjuncts.map((d) => sql`(${d})`),
-    sql` OR `,
-  );
+  const matcher = buildQueryMatch(query, tagVector);
+  if (!matcher) return { results: [] };
+  const { sanitized, fts, substring } = matcher;
 
   // FTS-match-first, then combined ts_rank, then trigram similarity —
   // exactly the frozen composite ORDER BY. Each term degrades to a constant
   // `0` when its side is absent, rather than being omitted from the ORDER
   // BY entirely, so the clause's arity never depends on which side matched.
-  // The constant is cast `0::float8` (NOT a bare `0`) because a bare integer
-  // literal in `ORDER BY` is parsed by Postgres as an ORDINAL COLUMN
-  // POSITION reference (SQL92 `ORDER BY <int>`), not a constant value —
-  // `ORDER BY ..., 0 DESC, ...` throws `ORDER BY position 0 is not in select
-  // list` (verified on real Postgres). This was previously unreachable: until
-  // `ftsOnly` (see `UnionSearchOptions.ftsOnly`), `substring` was undefined
-  // ONLY when the whole query was empty/whitespace, which already short-
-  // circuits to `{ results: [] }` before this line runs — so `combinedRankTerm`
-  // degrading to a bare `0` while `fts` exists never actually happened until
-  // an `ftsOnly` search made `substring` undefined on a NON-empty query.
+  // The constant is `0::float8` because Postgres reads a bare integer in `ORDER BY` as a
+  // column position.
   const ftsMatchedFlag = fts ? sql`(${fts.match})` : sql`false`;
   const combinedRankTerm = fts ? fts.combinedRank : sql`0::float8`;
   const similarityTerm = substring ? substring.similarityRank : sql`0::float8`;
@@ -477,7 +443,7 @@ export async function runUnionSearch(
       : links;
   const where = andAll(
     basePredicate,
-    unionMatch,
+    matcher.match,
     scopeCondition,
     ...(options.extraConditions ?? []),
   );
@@ -637,7 +603,7 @@ async function toPage(
 ): Promise<SearchRankedPage> {
   const hasMore = rows.length > limit;
   const page_ = hasMore ? rows.slice(0, limit) : rows;
-  const nextCursor = hasMore ? encodeSearchCursor(offset + limit) : undefined;
+  const nextCursor = hasMore ? nextSearchCursor(offset + limit) : undefined;
 
   const hydrated = await hydrateTags(
     db,

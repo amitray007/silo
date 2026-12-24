@@ -87,6 +87,34 @@ describe('ChatMessage', () => {
     }
   });
 
+  it('shows the source of a diagram that names a resource instead of drawing it', async () => {
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(private callback: IntersectionObserverCallback) {}
+        takeRecords() {
+          return [];
+        }
+        observe() {
+          this.callback(
+            [{ isIntersecting: true } as IntersectionObserverEntry],
+            this as unknown as IntersectionObserver,
+          );
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const { container } = render(
+      <ChatMessage
+        message={reply('```mermaid\ngraph LR; A@{ img: "https://host.test/a.png" }\n```')}
+      />,
+    );
+    await screen.findByText('Diagram could not be rendered');
+    expect(container.querySelector('pre code')?.textContent).toContain('host.test/a.png');
+    expect(container.textContent).not.toContain('Wide diagram');
+  });
+
   it('gives an answer with no steps and no reasoning no line above its text', () => {
     const { container, rerender } = render(
       <ChatMessage message={{ id: 'q', role: 'assistant', parts: [] }} streaming fixedTrace />,
@@ -270,11 +298,12 @@ it('opens saved-item citations through the router and keeps external links in a 
   expect(screen.getByRole('link', { name: 'Web' }).getAttribute('target')).toBe('_blank');
 });
 
-it('shows a pill with the link text and the site favicon: its own host, or the cited link domain', async () => {
+it('shows a pill with the link text and a favicon for a saved item, the globe for an external link', async () => {
   await renderCitations();
   const web = await screen.findByRole('link', { name: 'Web' });
   expect(web.textContent).toBe('Web');
-  expect(web.querySelector('img')?.getAttribute('src')).toBe('/api/favicon?domain=example.com');
+  expect(web.querySelector('.silo-letter-chip svg')).toBeTruthy();
+  expect(web.querySelector('img')).toBeNull();
   const saved = await screen.findByRole('link', { name: 'Saved' });
   await waitFor(() =>
     expect(saved.querySelector('img')?.getAttribute('src')).toBe(

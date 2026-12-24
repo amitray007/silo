@@ -121,7 +121,7 @@ whitelist — no route ever returns a raw `LinkWithTags`.
 | `/links/:id/reader/refresh` | POST | 200 `{contentHtml, contentImages, capturedAt}` | 404 `not_found`; 422 `no_reader` (including Twitter); 502 `fetch_failed`; 503 `refresh_unavailable` | live-scoped; 45 s deadline; CSRF header required when sessions are on |
 | `/trash`                           | GET    | 200 `{links, nextCursor?}` | —                | NOT live-scoped (C2 `listTrash`); each link carries `deletedAt`      |
 | `/tags`                            | GET    | 200 `{tags}`    | —                           | `listTagsWithCounts` — sidebar tag list                              |
-| `/counts`                          | GET    | 200 `{live, trash, purgeWindowDays}` | —     | `purgeWindowDays` is the read-only `PURGE_WINDOW_DAYS` constant (C4) |
+| `/counts`                          | GET    | 200 `{live, trash, purgeWindowDays}` | —     | `purgeWindowDays` is `SILO_TRASH_PURGE_DAYS`, else the Trash setting |
 | `/links` (capture)                 | POST   | 201 `{link, deduped}` | 400 `invalid_url`     | web/API captures are `origin: 'user'` (the `◆` mark is agent-only)   |
 | `/links/:id`                       | PATCH  | 200 `{link}`     | 404 `not_found`            | live-scoped edit; empty body is a valid no-op                        |
 | `/links/:id/reading-position`      | PUT    | 200 `{readingPosition}` | 400 `validation_error`; 404 `not_found`; 409 `feed_post_not_editable` | body `{position}` is a finite share 0..1 of the article's words; upsert in its own table (no `links.updated_at` bump); live library links only |

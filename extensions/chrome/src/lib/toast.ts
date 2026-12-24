@@ -25,6 +25,8 @@ export type ToastPayload = {
   title: string;
   url: string;
   linkId: string;
+  /** The saved link's current note, which the edit card starts from. */
+  note: string;
   tags: ToastTag[];
 };
 
@@ -324,10 +326,6 @@ function renderToast(payload: ToastPayload): void {
     if (dismissTimer) clearTimeout(dismissTimer);
     card.innerHTML = '';
 
-    // Fresh capture: the saved-state originals are empty note / no tags —
-    // the in-page diff below mirrors edit-diff.ts's contract for THIS case
-    // only (can't import edit-diff.ts into the page world). A future
-    // non-empty-original edit path is governed by edit-diff.ts server-side.
     const selectedTags = new Set<string>();
     let availableTags = payload.tags;
     let tagsLoading = true;
@@ -365,6 +363,7 @@ function renderToast(payload: ToastPayload): void {
     const noteEl = document.createElement('textarea');
     noteEl.placeholder = 'Add a note (optional)';
     noteEl.rows = 2;
+    noteEl.value = payload.note;
     noteEl.style.cssText = `
       font-family: ${FONT};
       font-size: 12px;
@@ -603,8 +602,9 @@ function renderToast(payload: ToastPayload): void {
       if (saving) return;
 
       const note = noteEl.value.trim();
+      const noteChanged = note !== payload.note.trim();
       const addedTags = [...selectedTags];
-      if (!note && addedTags.length === 0) {
+      if (!noteChanged && addedTags.length === 0) {
         removeHost();
         return;
       }
@@ -613,7 +613,7 @@ function renderToast(payload: ToastPayload): void {
       statusEl.textContent = '';
       saveBtn.textContent = 'Saving…';
 
-      const diff = { ...(note ? { note } : {}), addedTags, removedTags: [] as string[] };
+      const diff = { ...(noteChanged ? { note } : {}), addedTags, removedTags: [] as string[] };
       const res = await sendEditDiff(diff);
 
       if (res?.ok) removeHost();
@@ -632,6 +632,11 @@ function renderToast(payload: ToastPayload): void {
         void handleSave();
       }
     });
+
+    // The page sees typing here as keys on a plain element, so its own shortcuts would run.
+    for (const type of ['keydown', 'keypress', 'keyup']) {
+      wrapper.addEventListener(type, (event) => event.stopPropagation());
+    }
 
     actionsRow.append(discardBtn, saveBtn);
     wrapper.append(header, titleEl, urlEl, noteEl, tagSection, statusEl, actionsRow);

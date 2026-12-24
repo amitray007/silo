@@ -7,7 +7,8 @@ import {
 } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { apiDelete, apiGet, apiPatch, apiPost } from './client';
-import { hasEnrichingLink, invalidateLinkQueries, queryKeys } from './hooks';
+import { listPollInterval, useEnrichingRowPoll } from './enrichingPoll';
+import { invalidateLinkQueries, queryKeys, useCursorPages } from './hooks';
 import type {
   FeedPostsResponse,
   FeedResponse,
@@ -39,30 +40,34 @@ export function useFeed(id: string) {
 
 /** Page feed posts and poll while enrichment is running. */
 export function useFeedPosts(id: string, enabled = true, tab: FeedTab = 'inbox') {
-  return useInfiniteQuery({
-    queryKey: queryKeys.feedPosts(id, tab),
-    queryFn: async ({ pageParam }: { pageParam: string | undefined }) => {
+  const queryKey = queryKeys.feedPosts(id, tab);
+  const active = enabled && Boolean(id);
+  const posts = useInfiniteQuery({
+    queryKey,
+    queryFn: async ({ pageParam, signal }) => {
       const page = await apiGet<FeedPostsResponse>(
         `/api/feeds/${id}/posts?tab=${tab}${pageParam ? `&cursor=${encodeURIComponent(pageParam)}` : ''}`,
+        signal,
       );
       return { ...page, links: page.links.map((link) => ({ ...link, extractedText: null })) };
     },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page: FeedPostsResponse) => page.nextCursor,
-    enabled: enabled && Boolean(id),
-    refetchInterval: (query) => (hasEnrichingLink(query.state.data) ? 1500 : 60000),
+    enabled: active,
+    refetchInterval: (query) => listPollInterval(query.state) || 60000,
   });
+  useEnrichingRowPoll(posts.data, queryKey, active);
+  return posts;
 }
 
 /** Search both Inbox and Archive; an empty query stays disabled. */
 export function useSearchFeedPosts(id: string, query: string) {
   const q = query.trim();
-  return useQuery({
-    queryKey: [...queryKeys.feedPosts(id), 'search', q],
-    queryFn: ({ signal }) =>
-      apiGet<SearchResponse>(`/api/feeds/${id}/search?q=${encodeURIComponent(q)}`, signal),
-    enabled: Boolean(id) && Boolean(q),
-  });
+  return useCursorPages<SearchResponse>(
+    [...queryKeys.feedPosts(id), 'search', q],
+    `/api/feeds/${id}/search?q=${encodeURIComponent(q)}`,
+    Boolean(id) && Boolean(q),
+  );
 }
 
 /** Subscribe and refresh the feed collections. */

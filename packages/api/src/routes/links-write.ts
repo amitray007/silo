@@ -58,11 +58,9 @@ export function registerLinksWriteRoutes(app: Hono): void {
    * Mirrors `capture_link`'s MCP handler (see `packages/mcp/server/src/
    * tools/capture-link.ts`):
    *
-   * 1. Bad-URL guard via `canonicalize` — a `!ok` url (javascript:/data:/
+   * 1. Bad-URL guard via `captureUrl` — a rejected url (javascript:/data:/
    *    unparseable/over-length) is REJECTED here, before `core.createLink`
-   *    ever runs, so nothing is saved for it (`core.createLink` would still
-   *    store a rejected url, un-deduped, with an internal `#unsafe-<uuid>`
-   *    canonical suffix — the edge guard exists specifically to stop that).
+   *    ever runs (which would throw `InvalidUrlError` for it).
    * 2. `willDedupCapture` (best-effort, pre-create) to report an honest
    *    `deduped` flag on the response.
    * 3. `core.createLink({ ...body, origin: 'user' })` — web/API captures are

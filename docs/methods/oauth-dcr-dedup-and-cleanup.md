@@ -12,6 +12,10 @@ from DCR churn. Two independent units in one slice (each separately testable):
   orphaned `oauth_clients` (no live tokens). Closes the never-GC'd growth sinks
   (security + correctness reviewers, P1).
 
+> **Superseded rules.** Cleanup keeps each client's newest token row, and an unused client,
+> for 90 days after its creation or last token. Registration matches in SQL and caps unused
+> clients at 200. See `mcp-oauth.md`.
+
 **Builder:** Sonnet. **Branch:** `feat/palette-fixes-and-delete-tag`. Stage ONLY
 this slice's files; do NOT touch `packages/mcp/server/src/tools/*`.
 

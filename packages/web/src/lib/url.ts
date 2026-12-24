@@ -65,6 +65,11 @@ export function deriveTitleFromUrl(url: string): string {
   }
 }
 
+/** The title a row or heading shows; a blank stored title counts as none. */
+export function displayTitle(link: { title: string | null; url: string }): string {
+  return link.title?.trim() || deriveTitleFromUrl(link.url);
+}
+
 /**
  * The omnibar's `omniIsUrl` heuristic (`Silo-v3.html`): does typed text look
  * enough like a URL to switch the bar from "search" to "keep" mode? Accepts

@@ -1,4 +1,4 @@
-import { List } from '@raycast/api';
+import { List, showToast, Toast } from '@raycast/api';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { browseLinks, CaptureError, getCounts, listTags, listTrash } from './lib/capture-client.js';
 import { LinkActions } from './lib/link-actions.js';
@@ -30,25 +30,122 @@ export function daysUntilPurge(
   return Math.max(0, Math.round(msLeft / (24 * 60 * 60 * 1000)));
 }
 
-type BrowseState = {
+type ScopePage = {
   links: CapturedLink[];
   trashLinks: TrashLink[];
+  nextCursor: string | undefined;
+  /** Set for the Trash scope only. */
+  purgeWindowDays?: number;
+};
+
+type BrowseState = {
+  /** The scope the rows below belong to. */
+  scope: Scope;
+  links: CapturedLink[];
+  trashLinks: TrashLink[];
+  nextCursor: string | undefined;
   isLoading: boolean;
+  failed: boolean;
   /** null until `GET /api/counts` resolves — so the trash countdown never paints a wrong (default) retention window before the real one loads. */
   purgeWindowDays: number | null;
 };
 
-/** Fetches the current scope's rows — Library/tag from `browseLinks`, Trash from `listTrash`, per the design spec's scope→endpoint mapping. */
-async function fetchScope(
-  scope: Scope,
-): Promise<{ links: CapturedLink[]; trashLinks: TrashLink[] }> {
+const PAGE_SIZE = 20;
+
+/** Fetches one page of the scope's rows — Library/tag from `browseLinks`, Trash from `listTrash`, per the design spec's scope→endpoint mapping. */
+async function fetchScope(scope: Scope, cursor?: string): Promise<ScopePage> {
   if (scope === 'trash') {
-    const { links } = await listTrash();
-    return { links: [], trashLinks: links };
+    const [{ links, nextCursor }, counts] = await Promise.all([listTrash(cursor), getCounts()]);
+    return { links: [], trashLinks: links, nextCursor, purgeWindowDays: counts.purgeWindowDays };
   }
   const tag = scope.startsWith('tag:') ? scope.slice('tag:'.length) : undefined;
-  const { links } = await browseLinks(tag ? { tag } : {});
-  return { links, trashLinks: [] };
+  const { links, nextCursor } = await browseLinks({ tag, cursor });
+  return { links, trashLinks: [], nextCursor };
+}
+
+/** `fetchScope`, reporting a failure as a toast and returning undefined. */
+export async function loadScopePage(scope: Scope, cursor?: string): Promise<ScopePage | undefined> {
+  try {
+    return await fetchScope(scope, cursor);
+  } catch (error) {
+    const message = error instanceof CaptureError ? error.message : 'Could not load from silo';
+    await showToast({ style: Toast.Style.Failure, title: message });
+    return undefined;
+  }
+}
+
+/** The rows of the selected scope, one page at a time. */
+function useScopeRows(scope: Scope) {
+  const [state, setState] = useState<BrowseState>({
+    scope,
+    links: [],
+    trashLinks: [],
+    nextCursor: undefined,
+    isLoading: true,
+    failed: false,
+    purgeWindowDays: null,
+  });
+
+  // Monotonic reload generation: a scope switch (Library→Trash→tag) fires
+  // overlapping fetches, and without this guard whichever request RESOLVES
+  // last wins — so a slow Library response can clobber the current Trash view
+  // (empty-view on a full trash, or vice-versa). Each reload captures its own
+  // generation; a response only commits if it's still the latest.
+  const reloadGen = useRef(0);
+  const loadingMore = useRef(false);
+
+  const reload = useCallback(async () => {
+    const gen = ++reloadGen.current;
+    // Rows of another scope must not sit under this one's name.
+    setState((s) => ({
+      ...s,
+      ...(s.scope === scope ? {} : { scope, links: [], trashLinks: [] }),
+      nextCursor: undefined,
+      isLoading: true,
+      failed: false,
+    }));
+    const page = await loadScopePage(scope);
+    if (gen !== reloadGen.current) return; // a newer reload superseded this one
+    setState((s) =>
+      page
+        ? {
+            ...s,
+            links: page.links,
+            trashLinks: page.trashLinks,
+            nextCursor: page.nextCursor,
+            isLoading: false,
+            purgeWindowDays: page.purgeWindowDays ?? null,
+          }
+        : { ...s, isLoading: false, failed: true },
+    );
+  }, [scope]);
+
+  const loadMore = async () => {
+    if (loadingMore.current || !state.nextCursor) return;
+    loadingMore.current = true;
+    const gen = reloadGen.current;
+    setState((s) => ({ ...s, isLoading: true }));
+    const page = await loadScopePage(scope, state.nextCursor);
+    loadingMore.current = false;
+    if (gen !== reloadGen.current) return;
+    setState((s) =>
+      page
+        ? {
+            ...s,
+            links: [...s.links, ...page.links],
+            trashLinks: [...s.trashLinks, ...page.trashLinks],
+            nextCursor: page.nextCursor,
+            isLoading: false,
+          }
+        : { ...s, isLoading: false },
+    );
+  };
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  return { state, reload, loadMore };
 }
 
 /**
@@ -61,50 +158,7 @@ export default function Command() {
   const baseUrl = getBaseUrl();
   const [scope, setScope] = useState<Scope>('library');
   const [tags, setTags] = useState<TagWithCount[]>([]);
-  const [state, setState] = useState<BrowseState>({
-    links: [],
-    trashLinks: [],
-    isLoading: true,
-    purgeWindowDays: null,
-  });
-
-  // Monotonic reload generation: a scope switch (Library→Trash→tag) fires
-  // overlapping fetches, and without this guard whichever request RESOLVES
-  // last wins — so a slow Library response can clobber the current Trash view
-  // (empty-view on a full trash, or vice-versa). Each reload captures its own
-  // generation; a response only commits if it's still the latest.
-  const reloadGen = useRef(0);
-
-  const reload = useCallback(async (currentScope: Scope) => {
-    const gen = ++reloadGen.current;
-    setState((s) => ({ ...s, isLoading: true }));
-    try {
-      const [{ links, trashLinks }, counts] = await Promise.all([
-        fetchScope(currentScope),
-        currentScope === 'trash' ? getCounts() : Promise.resolve(undefined),
-      ]);
-      if (gen !== reloadGen.current) return; // a newer reload superseded this one
-      setState((s) => ({
-        links,
-        trashLinks,
-        isLoading: false,
-        // Only carry a window when this reload actually loaded counts (trash
-        // scope); leave null otherwise so the countdown never shows a stale
-        // or default value.
-        purgeWindowDays:
-          counts?.purgeWindowDays ?? (currentScope === 'trash' ? s.purgeWindowDays : null),
-      }));
-    } catch (error) {
-      if (gen !== reloadGen.current) return;
-      const message = error instanceof CaptureError ? error.message : 'Could not load from silo';
-      setState((s) => ({ ...s, isLoading: false }));
-      console.error(message);
-    }
-  }, []);
-
-  useEffect(() => {
-    void reload(scope);
-  }, [scope, reload]);
+  const { state, reload, loadMore } = useScopeRows(scope);
 
   useEffect(() => {
     void (async () => {
@@ -124,6 +178,11 @@ export default function Command() {
     <List
       isLoading={state.isLoading}
       isShowingDetail={hasResults}
+      pagination={{
+        pageSize: PAGE_SIZE,
+        hasMore: state.nextCursor !== undefined,
+        onLoadMore: () => void loadMore(),
+      }}
       searchBarAccessory={
         <List.Dropdown tooltip="Scope" value={scope} onChange={(v) => setScope(v as Scope)}>
           <List.Dropdown.Section>
@@ -141,14 +200,7 @@ export default function Command() {
       }
     >
       {!hasResults && !state.isLoading ? (
-        isTrash ? (
-          <List.EmptyView title="Trash is empty" />
-        ) : (
-          <List.EmptyView
-            title="Nothing here yet"
-            description="Links you save to silo will show up here."
-          />
-        )
+        <ScopeEmptyView failed={state.failed} isTrash={isTrash} />
       ) : isTrash ? (
         <List.Section
           title={
@@ -164,7 +216,7 @@ export default function Command() {
                 link={link}
                 baseUrl={baseUrl}
                 purgeWindowDays={state.purgeWindowDays as number}
-                onChange={() => void reload(scope)}
+                onChange={() => void reload()}
               />
             ))}
         </List.Section>
@@ -176,7 +228,7 @@ export default function Command() {
                 key={link.id}
                 link={link}
                 baseUrl={baseUrl}
-                onChange={() => void reload(scope)}
+                onChange={() => void reload()}
                 onFilterTag={(tag) => setScope(`tag:${tag}`)}
               />
             ))}
@@ -184,6 +236,17 @@ export default function Command() {
         ))
       )}
     </List>
+  );
+}
+
+function ScopeEmptyView({ failed, isTrash }: { failed: boolean; isTrash: boolean }) {
+  if (failed) return <List.EmptyView title="Could not load from silo" />;
+  if (isTrash) return <List.EmptyView title="Trash is empty" />;
+  return (
+    <List.EmptyView
+      title="Nothing here yet"
+      description="Links you save to silo will show up here."
+    />
   );
 }
 

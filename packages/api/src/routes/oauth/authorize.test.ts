@@ -216,6 +216,9 @@ describeIfPg('GET/POST /oauth/authorize (MCP OAuth slice U2)', () => {
       const html = await res.text();
       expect(html).toContain('Test Client');
       expect(html).toContain('Approve');
+      expect(html).toContain(`<strong>${new URL(REDIRECT_URI).host}</strong>`);
+      expect(html).toContain('cannot verify');
+      expect(html).not.toContain('<script');
     });
   });
 

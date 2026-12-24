@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { librarianTools } from './tools.js';
+import { librarianTools, toolApproval } from './tools.js';
 
 describe('Librarian tools', () => {
   it('allows reads, forwards cancellation, caps output, and reports tool errors', async () => {
@@ -24,6 +24,12 @@ describe('Librarian tools', () => {
     expect(output).toContain('Output truncated');
     expect(output).toHaveLength(24000);
     expect(call).toHaveBeenCalledWith('get_link', { id: 'link' }, signal);
+    // An emoji sits on the cut at every offset parity.
+    for (const lead of ['', 'x']) {
+      call.mockResolvedValue({ text: lead + '\u{1F600}'.repeat(13000), isError: false });
+      const cut = await execute({ id: 'link' }, { context: {}, toolCallId: 'test', messages: [] });
+      expect((cut as string).isWellFormed()).toBe(true);
+    }
     call.mockResolvedValue({
       text: 'full text: 32 chars (see structuredContent.extractedText)',
       structured: { extractedText: 'Hard work compounds over decades.' },
@@ -43,7 +49,9 @@ describe('Librarian tools', () => {
 
 it('exposes every source tool except export and gates destructive tools on the secret', async () => {
   const names = [
+    'get_link',
     'capture_link',
+    'subscribe_feed',
     'trash_link',
     'hard_delete_link',
     'delete_tag',
@@ -56,7 +64,7 @@ it('exposes every source tool except export and gates destructive tools on the s
       names.map((name) => ({ name, description: name, inputSchema: { type: 'object' } })),
     call: vi.fn(),
   };
-  expect(Object.keys(await librarianTools(source))).toEqual(['capture_link']);
+  expect(Object.keys(await librarianTools(source))).toEqual(['get_link']);
   expect(Object.keys(await librarianTools(source, new Uint8Array(32)))).toEqual(names.slice(0, -1));
   expect(source.call).not.toHaveBeenCalled();
 });
@@ -92,4 +100,39 @@ it.each([
     tools[name]?.execute?.(input, { context: {}, toolCallId: 'c', messages: [] }),
   ).rejects.toThrow('Approval is unavailable');
   expect(call).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['the typed address', 'capture_link', { url: 'https://example.com/a' }, 'not-applicable'],
+  ['a schemeless mention', 'capture_link', { url: 'https://docs.example.org' }, 'not-applicable'],
+  ['a Markdown link', 'subscribe_feed', { url: 'https://blog.example/feed' }, 'not-applicable'],
+  ['a batch of typed ones', 'capture_link', { urls: ['example.com/a'] }, 'not-applicable'],
+  ['another path', 'capture_link', { url: 'https://example.com/a?q=1' }, 'user-approval'],
+  ['an added utm', 'capture_link', { url: 'https://example.com/a?utm_id=1' }, 'user-approval'],
+  ['an added fragment', 'capture_link', { url: 'https://example.com/a#x' }, 'user-approval'],
+  ['added credentials', 'capture_link', { url: 'https://x@example.com/a' }, 'user-approval'],
+  [
+    'one unknown in a batch',
+    'capture_link',
+    { urls: ['example.com/a', 'x.test'] },
+    'user-approval',
+  ],
+  ['an answer-only address', 'subscribe_feed', { url: 'https://other.example' }, 'user-approval'],
+  ['a non-string address', 'capture_link', { urls: [1] }, 'user-approval'],
+])('decides approval for %s', (_label, name, input, expected) => {
+  const approval = toolApproval([
+    {
+      id: 'u',
+      role: 'user',
+      parts: [
+        {
+          type: 'text',
+          text: 'Save (https://example.com/a), docs.example.org. [feed](https://blog.example/feed)',
+        },
+      ],
+    },
+    { id: 'a', role: 'assistant', parts: [{ type: 'text', text: 'https://other.example' }] },
+  ])[name];
+  if (typeof approval !== 'function') throw new Error('missing approval rule');
+  expect(approval(input)).toBe(expected);
 });

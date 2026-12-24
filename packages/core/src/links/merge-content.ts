@@ -2,7 +2,13 @@ import type { Link } from './executor.js';
 
 type CaptureFields = Pick<
   Link,
-  'title' | 'titleSource' | 'description' | 'imageUrl' | 'siteName' | 'extractedText'
+  | 'title'
+  | 'titleSource'
+  | 'description'
+  | 'descriptionSource'
+  | 'imageUrl'
+  | 'siteName'
+  | 'extractedText'
 >;
 
 /** Re-saving adds captured values; absent fields never erase stored content. */
@@ -10,10 +16,17 @@ export function mergeCaptureFields(
   existing: CaptureFields,
   incoming: { [K in keyof CaptureFields]?: CaptureFields[K] | undefined },
 ) {
+  // Only the owner replaces a description the owner wrote.
+  const ownerKept = existing.descriptionSource === 'user' && incoming.descriptionSource !== 'user';
+  const description = ownerKept ? null : (incoming.description ?? null);
   return {
     title: incoming.title ?? existing.title,
     titleSource: incoming.titleSource ?? existing.titleSource,
-    description: incoming.description ?? existing.description,
+    description: description ?? existing.description,
+    descriptionSource:
+      description === null
+        ? existing.descriptionSource
+        : (incoming.descriptionSource ?? existing.descriptionSource),
     imageUrl: incoming.imageUrl ?? existing.imageUrl,
     siteName: incoming.siteName ?? existing.siteName,
     extractedText: incoming.extractedText ?? existing.extractedText,

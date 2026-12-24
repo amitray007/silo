@@ -4,6 +4,18 @@ import { useFeedPosts } from '../../api/feedHooks';
 import { useInfiniteLinks } from '../../api/hooks';
 import type { FeedTab, LinkJson } from '../../api/types';
 
+/** Loads the next page and returns every loaded link, the shape the reader steps through. */
+export function useFetchMoreLinks(
+  fetchNextPage: (options: { cancelRefetch: boolean }) => Promise<{
+    data?: { pages: { links: LinkJson[] }[] } | undefined;
+  }>,
+) {
+  return useCallback(async () => {
+    const result = await fetchNextPage({ cancelRefetch: false });
+    return result.data?.pages.flatMap((page) => page.links) ?? [];
+  }, [fetchNextPage]);
+}
+
 /**
  * The shared list-view orchestration behind `LibraryView` (`/`) and `TagView`
  * (`/tags/:name`) — plan 011, V3-2. Both screens are the same day-grouped
@@ -31,6 +43,9 @@ export interface ListViewState {
   links: LinkJson[];
   isLoading: boolean;
   isError: boolean;
+  /** A page has loaded before, so a later failure keeps the rows on screen. */
+  hasData: boolean;
+  refetch: () => void;
   error: ApiError | undefined;
   hasNextPage: boolean | undefined;
   isFetchingNextPage: boolean;
@@ -40,21 +55,27 @@ export interface ListViewState {
 export function useListView(tag?: string, feedId?: string, tab: FeedTab = 'inbox'): ListViewState {
   const library = useInfiniteLinks(tag, { enabled: !feedId });
   const feed = useFeedPosts(feedId ?? '', Boolean(feedId), tab);
-  const { data, isLoading, isError, error, hasNextPage, isFetchingNextPage, fetchNextPage } = feedId
-    ? feed
-    : library;
+  const {
+    data,
+    isLoading,
+    isError,
+    error,
+    hasNextPage,
+    isFetchingNextPage,
+    fetchNextPage,
+    refetch,
+  } = feedId ? feed : library;
 
   const links = data?.pages.flatMap((page) => page.links) ?? [];
 
-  const triggerFetchNextPage = useCallback(async () => {
-    const result = await fetchNextPage({ cancelRefetch: false });
-    return result.data?.pages.flatMap((page) => page.links) ?? [];
-  }, [fetchNextPage]);
+  const triggerFetchNextPage = useFetchMoreLinks(fetchNextPage);
 
   return {
     links,
     isLoading,
     isError,
+    hasData: data !== undefined,
+    refetch,
     error: error as ApiError | undefined,
     hasNextPage,
     isFetchingNextPage,

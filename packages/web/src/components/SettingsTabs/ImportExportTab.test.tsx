@@ -1,7 +1,14 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render as baseRender, fireEvent, screen, waitFor } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setApiBaseUrl } from '../../api/client';
 import { exportUrl, ImportExportTab } from './ImportExportTab';
+
+function render(ui: ReactElement) {
+  const client = new QueryClient();
+  return baseRender(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -175,16 +182,44 @@ describe('ImportExportTab (plan 028 — live Import control)', () => {
     expect(screen.getByText(/missing url/i)).toBeDefined();
   });
 
-  it('a 401 response renders the auth-gate message', async () => {
+  it('a large file posts in batches and a failed batch reports what got in', async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValue(jsonResponse({ error: 'unauthorized', message: 'Unauthorized' }, 401));
+      .mockResolvedValueOnce(
+        jsonResponse({
+          version: 1,
+          total: 200,
+          created: 199,
+          merged: 0,
+          skipped: [{ index: 3, reason: 'bad row' }],
+          highlightIssues: [{ index: 4, url: 'https://a.example', skipped: 2, reason: 'bad' }],
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ error: 'internal', message: 'Disk is full' }, 500));
     vi.stubGlobal('fetch', fetchMock);
     render(<ImportExportTab />);
 
-    selectFile(getImportFileInput(), jsonFile(JSON.stringify({ version: 1, links: [] })));
+    const links = Array.from({ length: 450 }, (_, i) => ({ url: `https://example.com/${i}` }));
+    selectFile(getImportFileInput(), jsonFile(JSON.stringify({ version: 1, links })));
 
-    expect(await screen.findByText(/Import needs a server token/i)).toBeDefined();
+    expect(await screen.findByText('Disk is full')).toBeDefined();
+    expect(screen.getByText(/Stopped after 200 of 450 links/)).toBeDefined();
+    expect(screen.getByText('1 skipped')).toBeDefined();
+    expect(screen.getByText('2 highlights skipped')).toBeDefined();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('disables the button and shows progress while a batch is in flight', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockReturnValue(new Promise(() => {})));
+    render(<ImportExportTab />);
+
+    selectFile(
+      getImportFileInput(),
+      jsonFile(JSON.stringify({ version: 1, links: [{ url: 'https://example.com' }] })),
+    );
+
+    expect(await screen.findByText('Importing 0 of 1…')).toBeDefined();
+    expect(screen.getByRole('button', { name: /Choose file/i })).toHaveProperty('disabled', true);
   });
 
   it('a 400 response renders the server error message', async () => {

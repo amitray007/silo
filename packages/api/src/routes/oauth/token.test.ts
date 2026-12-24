@@ -251,6 +251,18 @@ describeIfPg('POST /oauth/token (MCP OAuth slice U2)', () => {
     expect(replayed.refresh_token).toBe(rotated.refresh_token);
   });
 
+  it('an unknown client_id: 400 invalid_client', async () => {
+    const { app } = harness.mod();
+    const res = await tokenRequest(app, {
+      grant_type: 'refresh_token',
+      refresh_token: 'ort_gone',
+      client_id: 'cli_gone',
+      resource: RESOURCE,
+    });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as TokenErrorBody).error).toBe('invalid_client');
+  });
+
   it('unsupported grant_type: 400 unsupported_grant_type', async () => {
     const { app } = harness.mod();
     const res = await tokenRequest(app, { grant_type: 'password' });

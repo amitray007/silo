@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -48,11 +48,13 @@ export async function readConfig(): Promise<SiloConfig> {
   }
 }
 
-/** Writes `config`, creating `configDir()` first if needed. Overwrites the whole file (callers merge with `readConfig()` first — see `commands/config.ts`). */
+/** Writes `config` readable by its owner only (it holds the token), creating `configDir()` first if needed. Overwrites the whole file (callers merge with `readConfig()` first — see `commands/config.ts`). */
 export async function writeConfig(config: SiloConfig): Promise<void> {
   const path = configFilePath();
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, `${JSON.stringify(config, null, 2)}\n`, 'utf8');
+  await writeFile(path, `${JSON.stringify(config, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+  // `mode` applies only when the file is new.
+  await chmod(path, 0o600);
 }
 
 /** The resolved connection settings every command uses to build a `Client`. */
@@ -78,5 +80,5 @@ export async function resolveConnection(flags: {
   const baseUrl =
     flags.baseUrl ?? process.env.SILO_BASE_URL ?? fileConfig.baseUrl ?? DEFAULT_BASE_URL;
   const token = flags.token ?? process.env.SILO_API_TOKEN ?? fileConfig.token;
-  return { baseUrl, token };
+  return { baseUrl: baseUrl.replace(/\/+$/, ''), token };
 }

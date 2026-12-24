@@ -46,6 +46,7 @@ export {
 // design. `@silo/api` (authorization server) and `@silo/app`'s mcp-http
 // (resource server) both build against this one surface.
 export type {
+  AuthCodeCheck,
   ConnectedOAuthClient,
   IssuedOAuthTokens,
   OAuthCleanupCounts,
@@ -56,13 +57,15 @@ export {
   authenticateOAuthToken,
   canonicalMcpResource,
   cleanupExpiredOAuth,
-  consumeAuthCode,
+  clearExpiredSuccessors,
   createAuthCode,
+  exchangeAuthCode,
   generateOpaque,
   getOAuthClient,
   hashToken,
   issueOAuthTokens,
   listOAuthClientsForOwner,
+  MAX_UNUSED_OAUTH_CLIENTS,
   normalizeResourceParam,
   registerOAuthClient,
   revokeAllOAuthClients,
@@ -173,7 +176,7 @@ export {
 // URL canonicalization (U3): the normalize-url wrapper + dedup key used by
 // `createLink`/`findByCanonicalUrl`.
 export type { CanonicalizeResult } from './links/canonicalize.js';
-export { canonicalize } from './links/canonicalize.js';
+export { canonicalize, captureUrl, InvalidUrlError } from './links/canonicalize.js';
 export type { LinkCleaning, UrlCleaner } from './links/clean-url.js';
 export { cleanUrl, LINK_CLEANING_DEFAULTS, loadUrlCleaner } from './links/clean-url.js';
 // Source detection (source-data/rich-previews slice): pure URL -> source-kind
@@ -208,6 +211,7 @@ export {
   enrichFieldSchema,
   enrichmentResultSchema,
   recordEnrichment,
+  recordSourceData,
   requestEnrich,
   requestRetry,
   settleGiveUp,
@@ -216,8 +220,8 @@ export {
 // against these.
 export type { Db, Executor, Tx } from './links/executor.js';
 // Export (export-JSON-YAML-CSV slice, U1): exportLinks reads the full live
-// library (trash excluded) and serializes it to JSON (default, lossless),
-// YAML (same object, lossless), or CSV (flat partial view — drops
+// library (trash excluded) and serializes it to JSON (default),
+// YAML (same object), or CSV (flat partial view — drops
 // sourceData/extractedText). One shared row->object mapper backs all three
 // serializers so they can never drift on which fields exist. See
 // export.ts's doc comments for the format-by-format contract.
@@ -310,7 +314,7 @@ export { getPreviewImageFields } from './links/preview-image.js';
 // comment for the batching/termination argument. Scheduling (pg-boss) is a
 // later increment; this is the callable query.
 export type { PurgeTrashOptions } from './links/purge.js';
-export { PURGE_WINDOW_DAYS, purgeTrash } from './links/purge.js';
+export { getPurgeWindowDays, PURGE_WINDOW_DAYS, purgeTrash } from './links/purge.js';
 export { clearReaderPrefs, patchReaderPrefs } from './links/reader-prefs.js';
 export type {
   LibraryReadingPosition,

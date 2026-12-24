@@ -1,5 +1,5 @@
 import { checkHealth } from '../lib/capture-client.js';
-import { DEFAULT_BASE_URL, getSettings, saveSettings } from '../lib/settings.js';
+import { DEFAULT_BASE_URL, getSettings, normalizeBaseUrl, saveSettings } from '../lib/settings.js';
 
 /**
  * The options page: base URL + optional API token (the extension-side half
@@ -60,7 +60,12 @@ async function init(): Promise<void> {
 
   saveBtn.addEventListener('click', () => {
     void (async () => {
-      const baseUrl = baseUrlInput.value.trim() || DEFAULT_BASE_URL;
+      const baseUrl = normalizeBaseUrl(baseUrlInput.value) || DEFAULT_BASE_URL;
+      if (!/^https?:\/\//i.test(baseUrl)) {
+        statusEl.textContent = 'Include https://';
+        statusEl.className = 'status error';
+        return;
+      }
       statusEl.textContent = 'Requesting permission…';
       statusEl.className = 'status';
 

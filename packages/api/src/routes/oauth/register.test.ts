@@ -61,6 +61,22 @@ describeIfPg('POST /oauth/register (DCR, MCP OAuth slice U2)', () => {
     expect(Object.hasOwn(body, 'client_secret')).toBe(false);
   });
 
+  it('uses the default grant types for an empty list', async () => {
+    const { app } = harness.mod();
+    const res = await app.request('/oauth/register', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        client_name: 'Empty grants',
+        redirect_uris: ['https://example.com/cb'],
+        grant_types: [],
+      }),
+    });
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as RegisterResponse;
+    expect(body.grant_types).toEqual(['authorization_code', 'refresh_token']);
+  });
+
   it('carries wildcard CORS headers', async () => {
     const { app } = harness.mod();
     const res = await app.request('/oauth/register', {
@@ -137,6 +153,27 @@ describeIfPg('POST /oauth/register (DCR, MCP OAuth slice U2)', () => {
     expect(res.status).toBe(400);
     const body = (await res.json()) as OAuthErrorBody;
     expect(body.error).toBe('invalid_client_metadata');
+  });
+
+  it.each([
+    [
+      'redirect_uri over 2,048 characters',
+      { redirect_uris: [`https://a.example/${'x'.repeat(2048)}`] },
+    ],
+    ['client_name over 200 characters', { client_name: 'n'.repeat(201) }],
+    ['more than 10 grant_types', { grant_types: Array(11).fill('authorization_code') }],
+  ])('%s: 400', async (_label, override) => {
+    const { app } = harness.mod();
+    const res = await app.request('/oauth/register', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        client_name: 'Claude',
+        redirect_uris: ['https://claude.ai/cb'],
+        ...override,
+      }),
+    });
+    expect(res.status).toBe(400);
   });
 
   it('token_endpoint_auth_method other than none: 400 invalid_client_metadata', async () => {

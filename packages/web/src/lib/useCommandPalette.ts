@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { DOCK_SHEET_CLASS } from '../components/reader/dock/keyGuards';
 import { parseSearchQuery } from './parseSearchQuery';
 import { useDebouncedValue } from './useDebouncedValue';
 import { isTextEntryElement } from './usePasteCapture';
@@ -17,6 +18,14 @@ import { isTextEntryElement } from './usePasteCapture';
 // debounce), holding stale-but-present data during that fetch is what
 // actually keeps the list from blanking between keystrokes.
 const SEARCH_DEBOUNCE_MS = 120;
+
+function isOtherDialogOpen(): boolean {
+  return Boolean(
+    document.querySelector(
+      `[role="dialog"]:not(.silo-palette, .${DOCK_SHEET_CLASS}), [role="alertdialog"], dialog[open]`,
+    ),
+  );
+}
 
 /**
  * The command palette's own interaction state (plan 024) — deliberately
@@ -68,6 +77,7 @@ export function useCommandPalette() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (isTextEntryElement(event.target) || isTextEntryElement(document.activeElement)) return;
+      if (isOtherDialogOpen()) return;
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         openPalette();

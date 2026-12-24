@@ -304,6 +304,27 @@ describe('EditModal', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it.each([
+    ['Escape', () => fireEvent.keyDown(document, { key: 'Escape' })],
+    [
+      'a click outside',
+      () => {
+        const scrim = screen.getByRole('dialog', { name: 'Edit link' }).parentElement as Element;
+        fireEvent.pointerDown(scrim);
+        fireEvent.click(scrim);
+      },
+    ],
+  ])('asks before %s drops typed text', (_, leave) => {
+    renderModal();
+    fireEvent.change(screen.getByLabelText(/^Note/), { target: { value: 'typed' } });
+    leave();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
+    expect((screen.getByLabelText(/^Note/) as HTMLTextAreaElement).value).toBe('typed');
+    leave();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(screen.queryByRole('dialog', { name: 'Edit link' })).toBeNull();
+  });
+
   it('clicking inside the panel does not close the modal', () => {
     renderModal();
     fireEvent.click(screen.getByText('Edit link'));
@@ -370,6 +391,31 @@ describe('EditModal', () => {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Remove tag new-tag' })).toBeDefined(),
     );
+  });
+
+  it('Enter never removes a tag, and a held Backspace removes nothing more', async () => {
+    vi.mocked(fetch).mockImplementation(() =>
+      Promise.resolve(
+        jsonResponse({
+          tags: [
+            { name: 'email', count: 2 },
+            { name: 'ai', count: 1 },
+          ],
+        }),
+      ),
+    );
+    renderModal({ tags: ['email'] });
+    const input = screen.getByRole('combobox', { name: 'Tags' });
+    fireEvent.focus(input);
+    await screen.findByRole('option', { name: /email/ });
+    fireEvent.change(input, { target: { value: 'ai' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await screen.findByRole('button', { name: 'Remove tag ai' });
+    expect(screen.getByRole('button', { name: 'Remove tag email' })).toBeDefined();
+    const removals = () =>
+      vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'DELETE');
+    fireEvent.keyDown(input, { key: 'Backspace', repeat: true });
+    expect(removals()).toHaveLength(0);
   });
 
   it('orders fields and includes URL actions and the real, unlimited note count', () => {

@@ -37,7 +37,7 @@ function pillLabel(title: string, domain: string | null): string {
 }
 
 /**
- * An inline citation: favicon and the link text. Mouse hover or keyboard focus opens a card with the
+ * An inline citation: favicon (globe for an external link) and the link text. Mouse hover or keyboard focus opens a card with the
  * site, the saved date and the title; the card stays open while the pointer is over it, and
  * Escape or scrolling closes it. The card is never focusable, so it cannot trap focus. `card` is
  * the saved link's cached data; an external link shows its host and the link text instead.
@@ -98,9 +98,11 @@ export function CitationPill({
     'aria-describedby': place ? cardId : undefined,
     className: 'silo-cite',
   };
+  // An outside link has not been saved, so its site is never asked for an icon.
+  const iconDomain = 'to' in target ? domain : null;
   const content = (
     <>
-      <Chip domain={domain} size={FAVICON_PX} />
+      <Chip domain={iconDomain} size={FAVICON_PX} />
       <span className="silo-cite-name">{label}</span>
     </>
   );
@@ -127,7 +129,7 @@ export function CitationPill({
             onMouseLeave={closeSoon}
           >
             <span className="silo-cite-card-site">
-              <Chip domain={domain} size={FAVICON_PX} />
+              <Chip domain={iconDomain} size={FAVICON_PX} />
               {domain}
               {card && (
                 <time dateTime={card.createdAt}>Saved {relativeTimeFromNow(card.createdAt)}</time>

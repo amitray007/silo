@@ -1,6 +1,11 @@
 /// <reference types="node" />
 import { createServer } from 'node:http';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  focusManager,
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setApiBaseUrl } from '../../api/client';
@@ -230,6 +235,23 @@ describe('Original mode order', () => {
     await waitFor(() => expect(container.querySelector('iframe')).not.toBe(previous));
     expect(container.querySelector('iframe')?.src).toBe(link.url);
   });
+  it.each(['direct', 'view'] as const)(
+    'does not recheck a loaded %s page on focus or reconnect',
+    async (mode) => {
+      const { fetch, client } = show(mode, link.url, 'text/html');
+      await screen.findByTitle(mode === 'view' ? 'Silo view' : 'Live page');
+      await waitFor(() => expect(client.isFetching()).toBe(0));
+      const requests = fetch.mock.calls.length;
+      await act(async () => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+        onlineManager.setOnline(false);
+        onlineManager.setOnline(true);
+      });
+      expect(fetch).toHaveBeenCalledTimes(requests);
+      focusManager.setFocused(undefined);
+    },
+  );
   it('cancels the frame-hint request when Original closes', async () => {
     let signal: AbortSignal | undefined;
     vi.stubGlobal(

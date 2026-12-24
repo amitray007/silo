@@ -69,15 +69,16 @@ function Host({ children }: { children: ReactNode }) {
 
 async function open(link: LinkJson = makeLink({ id: 'pencil' })) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
+  const tree = (shown: LinkJson) => (
     <QueryClientProvider client={client}>
       <Host>
-        <TestArticlePrefs link={link}>
-          <ReaderContent link={link} />
+        <TestArticlePrefs link={shown}>
+          <ReaderContent link={shown} />
         </TestArticlePrefs>
       </Host>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const view = render(tree(link));
   await screen.findByText(/line0/);
   await screen.findByRole('toolbar', { name: 'Reader tools' });
   vi.useFakeTimers({
@@ -91,6 +92,16 @@ async function open(link: LinkJson = makeLink({ id: 'pencil' })) {
       'performance',
     ],
   });
+  return (position: number | null) =>
+    view.rerender(
+      tree({
+        ...link,
+        readingPosition:
+          position === null
+            ? null
+            : { position, source: 'mark', updatedAt: '2026-11-02T00:00:00Z' },
+      }),
+    );
 }
 
 const pencilButton = () => screen.getByRole('button', { name: 'Pencil' });
@@ -506,4 +517,37 @@ it('keeps the saved ribbon on the phone and removes the old resume button', asyn
   );
   expect(document.querySelector('.silo-place-ribbon')).not.toBeNull();
   expect(screen.queryByRole('button', { name: 'Resume reading' })).toBeNull();
+});
+
+it('moves a paused pencil to a changed saved place and keeps it there', async () => {
+  const setSaved = await open();
+  press('p');
+  press(' ');
+  await settle();
+  const sent = puts.length;
+  setSaved(0.55);
+  expect(guideY()).toBe(GUIDE_Y(5));
+  press('p'); // turning it off sends nothing back over the new place
+  expect(puts).toHaveLength(sent);
+});
+
+it('saves nothing after the saved place is removed, until the pencil moves', async () => {
+  const setSaved = await open(
+    makeLink({
+      id: 'removed',
+      readingPosition: { position: 0.5, source: 'mark', updatedAt: '2026-11-01T00:00:00Z' },
+    }),
+  );
+  press('p');
+  press(' ');
+  await settle();
+  const sent = puts.length;
+  setSaved(null);
+  act(() => {
+    window.dispatchEvent(new Event('pagehide'));
+  });
+  expect(puts).toHaveLength(sent);
+  press('ArrowDown');
+  press('p');
+  expect(puts).toHaveLength(sent + 1);
 });

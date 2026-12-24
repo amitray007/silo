@@ -47,6 +47,7 @@ export function useSiloSearch(query: string): {
     const trimmed = query.trim();
     if (!trimmed) {
       setResults([]);
+      setIsLoading(false);
       return;
     }
 

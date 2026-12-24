@@ -48,6 +48,15 @@ describe('readConfig / writeConfig', () => {
     expect(await readConfig()).toEqual({ baseUrl: 'http://example.test', token: 'abc' });
   });
 
+  it('keeps the file readable by its owner only, even when it already existed', async () => {
+    const { chmod, stat } = await import('node:fs/promises');
+    await writeConfig({ token: 'abc' });
+    await chmod(configFilePath(), 0o644);
+    await writeConfig({ token: 'def' });
+
+    expect((await stat(configFilePath())).mode & 0o777).toBe(0o600);
+  });
+
   it('returns {} for a malformed config file rather than throwing', async () => {
     await writeConfig({ baseUrl: 'http://example.test' });
     const { writeFile } = await import('node:fs/promises');
@@ -109,6 +118,12 @@ describe('resolveConnection', () => {
     process.env.SILO_BASE_URL = 'http://env.test';
     process.env.SILO_API_TOKEN = 'env-token';
     expect(await resolveConnection({})).toEqual({ baseUrl: 'http://env.test', token: 'env-token' });
+  });
+
+  it('drops trailing slashes from the server address', async () => {
+    expect((await resolveConnection({ baseUrl: 'https://silo.test/' })).baseUrl).toBe(
+      'https://silo.test',
+    );
   });
 
   it('prefers flags over everything', async () => {

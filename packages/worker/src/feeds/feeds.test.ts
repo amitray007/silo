@@ -167,8 +167,8 @@ describe('conditional polling', () => {
   });
   it('persists permanent feed redirects, but keeps the subscribed URL for temporary redirects', async () => {
     const fetcher: FeedFetcher = async () => ({
-      ...response('https://example.com/new-feed', rss),
-      permanentRedirect: true,
+      ...response('https://example.com/temporary', rss),
+      permanentUrl: 'https://example.com/new-feed',
     });
     expect(await fetchFeedPoll(row, fetcher)).toMatchObject({
       kind: 'modified',
@@ -177,6 +177,13 @@ describe('conditional polling', () => {
     expect(
       await fetchFeedPoll(row, async () => response('https://example.com/temporary', rss)),
     ).toMatchObject({ kind: 'modified', feed: { feedUrl: row.feedUrl } });
+  });
+  it('subscribes to the address before a temporary redirect and resolves links after it', async () => {
+    const feed = await resolveFeed('https://example.com/feed', async () =>
+      response('https://cdn.example.net/today/feed', atom),
+    );
+    expect(feed?.feedUrl).toBe('https://example.com/feed');
+    expect(feed?.entries[0]?.url).toBe('https://cdn.example.net/post');
   });
   it('marks 410 gone and honors Retry-After on a failure', async () => {
     expect(

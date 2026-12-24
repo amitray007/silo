@@ -58,7 +58,7 @@ describeIfPg('migrate (integration)', () => {
         links_library_order_idx:
           'CREATE INDEX links_library_order_idx ON public.links USING btree (created_at DESC, id DESC) WHERE ((deleted_at IS NULL) AND (feed_id IS NULL))',
         links_canonical_url_library_idx:
-          'CREATE INDEX links_canonical_url_library_idx ON public.links USING btree (canonical_url) WHERE (feed_id IS NULL)',
+          'CREATE INDEX links_canonical_url_library_idx ON public.links USING btree (md5(canonical_url)) WHERE (feed_id IS NULL)',
         links_trash_order_idx:
           'CREATE INDEX links_trash_order_idx ON public.links USING btree (deleted_at DESC, id DESC) WHERE ((deleted_at IS NOT NULL) AND (feed_id IS NULL))',
         highlights_created_at_id_idx:

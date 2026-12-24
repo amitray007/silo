@@ -13,8 +13,9 @@ hosted app / infra and are never released here.
 
 ## How auto-release works (the short version)
 
-**You just merge to `main`.** A push that touches a distributable's OWN files
-auto-releases only that distributable:
+**You just merge to `main`.** Each run looks at everything merged since the last version
+bump and releases only the distributables whose OWN files changed. If two merges land close
+together, the later run covers both:
 
 - touched `extensions/chrome/**` → **Chrome** patch-bumps, tags `chrome-vX.Y.Z`,
   and a GitHub Release is cut with the `.zip` attached.

@@ -1,6 +1,24 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { accessTokens, db, oauthClients, oauthCodes } from '@silo/db';
-import { and, desc, eq, gt, inArray, isNotNull, lt, notExists, sql } from 'drizzle-orm';
+import {
+  and,
+  arrayContained,
+  arrayContains,
+  count,
+  desc,
+  eq,
+  exists,
+  gt,
+  inArray,
+  isNotNull,
+  lt,
+  lte,
+  notExists,
+  or,
+  type SQL,
+  sql,
+} from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { lastUsedIsStale, touchLastUsed } from './last-used.js';
 
 /** The pooled `db` singleton or a transaction handle — lets `issueOAuthTokens`
@@ -117,16 +135,95 @@ export type OAuthClient = {
   createdAt: Date;
 };
 
+/** The most registered clients that may hold neither a token nor a code. */
+export const MAX_UNUSED_OAUTH_CLIENTS = 200;
+
+/** How long an unused client is kept after its creation or its last token, so a returning app keeps its id. */
+const UNUSED_CLIENT_RETENTION_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
+
+/** SQL condition: no token row and no code references the client. */
+function isUnusedClient(executor: Executor) {
+  return and(
+    notExists(
+      executor.select().from(accessTokens).where(eq(accessTokens.clientId, oauthClients.id)),
+    ),
+    notExists(executor.select().from(oauthCodes).where(eq(oauthCodes.clientId, oauthClients.id))),
+  );
+}
+
+type ClientMetadata = Pick<
+  OAuthClient,
+  'name' | 'redirectUris' | 'grantTypes' | 'tokenEndpointAuthMethod'
+>;
+
+/** SQL condition: both arrays hold the same entries, in any order. */
+function sameEntries(
+  column: typeof oauthClients.redirectUris | typeof oauthClients.grantTypes,
+  wanted: string[],
+) {
+  return and(
+    arrayContains(column, wanted),
+    arrayContained(column, wanted),
+    sql`cardinality(${column}) = ${wanted.length}`,
+  );
+}
+
+/** The earliest registration with identical metadata (name is case-insensitive). */
+async function findMatchingClient(
+  executor: Executor,
+  wanted: ClientMetadata,
+): Promise<OAuthClient | null> {
+  const [row] = await executor
+    .select()
+    .from(oauthClients)
+    .where(
+      and(
+        sql`lower(${oauthClients.name}) = ${wanted.name.toLowerCase()}`,
+        eq(oauthClients.tokenEndpointAuthMethod, wanted.tokenEndpointAuthMethod),
+        sameEntries(oauthClients.redirectUris, wanted.redirectUris),
+        sameEntries(oauthClients.grantTypes, wanted.grantTypes),
+      ),
+    )
+    .orderBy(oauthClients.createdAt)
+    .limit(1);
+  return row ?? null;
+}
+
+/** At the unused-client cap, deletes the oldest unused client that no other transaction holds. */
+async function makeRoomForClient(executor: Executor): Promise<void> {
+  const [unused] = await executor
+    .select({ total: count() })
+    .from(oauthClients)
+    .where(isUnusedClient(executor));
+  if ((unused?.total ?? 0) < MAX_UNUSED_OAUTH_CLIENTS) return;
+
+  const [oldest] = await executor
+    .select({ id: oauthClients.id })
+    .from(oauthClients)
+    .where(isUnusedClient(executor))
+    .orderBy(oauthClients.createdAt)
+    .limit(1)
+    .for('update', { skipLocked: true });
+  if (!oldest) return;
+
+  // Checked again: a token or code may have committed before the row lock was taken.
+  await executor
+    .delete(oauthClients)
+    .where(and(eq(oauthClients.id, oldest.id), isUnusedClient(executor)));
+}
+
 /**
- * Sorted, deduped, lowercase-invariant key for a redirect_uris array, used
- * only to COMPARE two clients' redirect sets order-insensitively — never to
- * decide storage order (the original array/order a caller passes is always
- * what gets persisted). Uses `JSON.stringify` over a sorted array rather than
- * e.g. joining with a delimiter, since a URI could theoretically contain any
- * separator character; a stringified sorted array has no such ambiguity.
+ * Makes token grants and revocations of the same client wait for each other.
+ * Every such transaction takes this lock first, in id order. `no key update`
+ * does not block the foreign key checks of token and code inserts.
  */
-function redirectUrisKey(uris: string[]): string {
-  return JSON.stringify([...uris].sort());
+async function lockClients(executor: Executor, condition?: SQL): Promise<void> {
+  await executor
+    .select({ id: oauthClients.id })
+    .from(oauthClients)
+    .where(condition)
+    .orderBy(oauthClients.id)
+    .for('no key update');
 }
 
 /**
@@ -146,17 +243,9 @@ function redirectUrisKey(uris: string[]): string {
  * connector that re-registers with identical metadata gets its stable
  * `cli_…` back instead of a new one.
  *
- * A match requires the SAME lowercased `name`, the SAME `redirectUris` set
- * (order-insensitive — compared via `redirectUrisKey`, storage order is
- * never touched), the SAME `tokenEndpointAuthMethod`, and the SAME
- * `grantTypes` set. If more than one existing row matches (possible from
- * registrations made before this dedup existed), the EARLIEST-created one is
- * returned — a stable identity that every subsequent re-registration
- * converges back onto. This does NOT retroactively collapse those
- * pre-existing duplicate clients into one; they remain as separate rows
- * until `cleanupExpiredOAuth` garbage-collects the orphaned ones once their
- * tokens expire (see that function's doc comment) — only NEW duplicates are
- * prevented going forward.
+ * A match requires identical metadata (see `findMatchingClient`); with
+ * several matches the earliest wins. A new client counts against
+ * `MAX_UNUSED_OAUTH_CLIENTS` (see `makeRoomForClient`).
  */
 export async function registerOAuthClient(opts: {
   clientName: string;
@@ -164,48 +253,33 @@ export async function registerOAuthClient(opts: {
   grantTypes?: string[];
   tokenEndpointAuthMethod?: string;
 }): Promise<OAuthClient> {
-  const grantTypes = opts.grantTypes ?? ['authorization_code', 'refresh_token'];
-  const tokenEndpointAuthMethod = opts.tokenEndpointAuthMethod ?? 'none';
-  const normalizedName = opts.clientName.toLowerCase();
-  const wantedRedirectKey = redirectUrisKey(opts.redirectUris);
-  const wantedGrantTypesKey = redirectUrisKey(grantTypes);
+  const wanted: ClientMetadata = {
+    name: opts.clientName,
+    redirectUris: opts.redirectUris,
+    grantTypes: opts.grantTypes ?? ['authorization_code', 'refresh_token'],
+    tokenEndpointAuthMethod: opts.tokenEndpointAuthMethod ?? 'none',
+  };
 
-  const existingCandidates = await db
-    .select()
-    .from(oauthClients)
-    .where(sql`lower(${oauthClients.name}) = ${normalizedName}`)
-    .orderBy(oauthClients.createdAt);
+  return db.transaction(async (tx) => {
+    // Serializes registrations so concurrent ones cannot pass the cap together.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('oauth_client_registration'))`);
 
-  const match = existingCandidates.find(
-    (candidate) =>
-      redirectUrisKey(candidate.redirectUris) === wantedRedirectKey &&
-      candidate.tokenEndpointAuthMethod === tokenEndpointAuthMethod &&
-      redirectUrisKey(candidate.grantTypes) === wantedGrantTypesKey,
-  );
-  if (match) {
-    return match;
-  }
+    const match = await findMatchingClient(tx, wanted);
+    if (match) return match;
+    await makeRoomForClient(tx);
 
-  const id = generateOpaque('cli_', 24);
+    const [row] = await tx
+      .insert(oauthClients)
+      .values({ id: generateOpaque('cli_', 24), ...wanted })
+      .returning();
 
-  const [row] = await db
-    .insert(oauthClients)
-    .values({
-      id,
-      name: opts.clientName,
-      redirectUris: opts.redirectUris,
-      grantTypes,
-      tokenEndpointAuthMethod,
-    })
-    .returning();
-
-  if (!row) {
-    // Unreachable in practice (insert...returning always yields the inserted
-    // row), but satisfies noUncheckedIndexedAccess without a non-null assertion.
-    throw new Error('Failed to register OAuth client.');
-  }
-
-  return row;
+    if (!row) {
+      // Unreachable in practice (insert...returning always yields the inserted
+      // row), but satisfies noUncheckedIndexedAccess without a non-null assertion.
+      throw new Error('Failed to register OAuth client.');
+    }
+    return row;
+  });
 }
 
 /** Looks up a registered OAuth client by id. Returns `null` if unknown. */
@@ -267,10 +341,10 @@ export async function createAuthCode(opts: {
  * serializes the deletes, so only one `RETURNING` yields a row and the other
  * gets none. Returns `null` if the code is missing or expired.
  */
-export async function consumeAuthCode(code: string): Promise<OAuthCode | null> {
+async function consumeAuthCode(code: string, executor: Executor): Promise<OAuthCode | null> {
   const now = new Date();
 
-  const [row] = await db
+  const [row] = await executor
     .delete(oauthCodes)
     .where(and(eq(oauthCodes.code, code), gt(oauthCodes.expiresAt, now)))
     .returning();
@@ -292,9 +366,8 @@ export type IssuedOAuthTokens = {
  * TTL) pair and stores both as `access_tokens` rows (hashes only). The
  * access row's `refreshTokenHash` links it to its paired refresh row so
  * `rotateRefreshToken` can delete both sides of a pair by one lookup. Takes
- * an optional `executor` (defaults to the pooled `db`) so `rotateRefreshToken`
- * (review fix M3) can run these inserts inside its own transaction instead of
- * their own implicit auto-commits.
+ * an optional `executor` (defaults to the pooled `db`) so a rotation or a code
+ * exchange can run these inserts inside its own transaction.
  */
 export async function issueOAuthTokens(
   opts: {
@@ -349,6 +422,36 @@ export async function issueOAuthTokens(
   };
 }
 
+/** The caller's verdict on a consumed code: the resource to bind, or why to refuse it. */
+export type AuthCodeCheck<Rejection> =
+  | { ok: true; resource: string }
+  | { ok: false; rejection: Rejection };
+
+/**
+ * Exchanges an authorization code for a token pair in one transaction. The code
+ * is spent even when `check` refuses it. Returns `null` if the code is missing
+ * or expired. `check` must refuse a code that belongs to another client.
+ */
+export async function exchangeAuthCode<Rejection>(
+  opts: { code: string; clientId: string },
+  check: (codeRow: OAuthCode) => AuthCodeCheck<Rejection>,
+): Promise<{ ok: true; tokens: IssuedOAuthTokens } | { ok: false; rejection: Rejection } | null> {
+  return db.transaction(async (tx) => {
+    await lockClients(tx, eq(oauthClients.id, opts.clientId));
+    const codeRow = await consumeAuthCode(opts.code, tx);
+    if (!codeRow) return null;
+
+    const checked = check(codeRow);
+    if (!checked.ok) return checked;
+
+    const tokens = await issueOAuthTokens(
+      { clientId: codeRow.clientId, scope: codeRow.scope, resource: checked.resource },
+      tx,
+    );
+    return { ok: true, tokens };
+  });
+}
+
 /**
  * Rotates a refresh token: verifies it belongs to `clientId`, is not
  * expired, and matches the bound `resource`; issues a fresh pair; returns
@@ -382,52 +485,48 @@ export async function issueOAuthTokens(
  * - A refresh token that was never rotated (no successor recorded) rotates
  *   normally, per the fresh-rotation path above.
  *
- * The mutating tail (successor bookkeeping + delete old access + issue new
- * pair) runs inside a single `db.transaction` (review fix M3) — without it,
- * a crash mid-sequence would strand the client with neither a valid old pair
- * nor a new one. The lookup SELECT stays outside the transaction (read-only,
- * and the `null` short-circuits don't need one).
+ * The whole rotation runs in one transaction that locks the old refresh row,
+ * so concurrent requests for one token produce one successor pair: the second
+ * waits for the first, then replays it.
  */
 export async function rotateRefreshToken(opts: {
   refreshToken: string;
   clientId: string;
   resource: string;
 }): Promise<IssuedOAuthTokens | null> {
-  const now = new Date();
   const refreshHash = hashToken(opts.refreshToken);
 
-  const [refreshRow] = await db
-    .select()
-    .from(accessTokens)
-    .where(
-      and(
-        eq(accessTokens.tokenHash, refreshHash),
-        eq(accessTokens.kind, 'oauth_refresh'),
-        eq(accessTokens.clientId, opts.clientId),
-        gt(accessTokens.expiresAt, now),
-      ),
-    )
-    .limit(1);
-
-  if (!refreshRow) return null;
-  if ((refreshRow.resource ?? null) !== opts.resource) return null;
-
-  // Idempotent replay: this old refresh row already has a recorded
-  // successor (a prior call rotated it) and we're still inside its grace
-  // window (guaranteed by the `gt(expiresAt, now)` filter above, since a
-  // fresh rotation pulls `expiresAt` in to `now + GRACE_MS`). Hand back the
-  // exact same pair — do not mint a third.
-  if (refreshRow.successorAccessToken && refreshRow.successorRefreshToken) {
-    return {
-      accessToken: refreshRow.successorAccessToken,
-      refreshToken: refreshRow.successorRefreshToken,
-      accessExpiresIn: Math.floor(ACCESS_TTL_MS / 1000),
-      refreshExpiresIn: Math.floor(REFRESH_TTL_MS / 1000),
-      scope: refreshRow.scope ?? OAUTH_SCOPE,
-    };
-  }
-
   return db.transaction(async (tx) => {
+    await lockClients(tx, eq(oauthClients.id, opts.clientId));
+    const [refreshRow] = await tx
+      .select()
+      .from(accessTokens)
+      .where(
+        and(
+          eq(accessTokens.tokenHash, refreshHash),
+          eq(accessTokens.kind, 'oauth_refresh'),
+          eq(accessTokens.clientId, opts.clientId),
+          gt(accessTokens.expiresAt, new Date()),
+        ),
+      )
+      .limit(1)
+      .for('update');
+
+    if (!refreshRow) return null;
+    if ((refreshRow.resource ?? null) !== opts.resource) return null;
+
+    // Idempotent replay: a row with a successor that is still unexpired is
+    // inside its grace window. Hand back the same pair; do not mint a third.
+    if (refreshRow.successorAccessToken && refreshRow.successorRefreshToken) {
+      return {
+        accessToken: refreshRow.successorAccessToken,
+        refreshToken: refreshRow.successorRefreshToken,
+        accessExpiresIn: Math.floor(ACCESS_TTL_MS / 1000),
+        refreshExpiresIn: Math.floor(REFRESH_TTL_MS / 1000),
+        scope: refreshRow.scope ?? OAUTH_SCOPE,
+      };
+    }
+
     // Delete the paired access token immediately (looked up by the refresh
     // row's own hash, since the ACCESS row is the one carrying
     // `refreshTokenHash`) — the 1h access token has no retry semantics, only
@@ -459,8 +558,20 @@ export async function rotateRefreshToken(opts: {
       })
       .where(eq(accessTokens.id, refreshRow.id));
 
+    await clearExpiredSuccessors(tx);
+
     return issued;
   });
+}
+
+/** Erases the raw successor tokens of every refresh row whose grace window has ended. */
+export async function clearExpiredSuccessors(executor: Executor = db): Promise<void> {
+  await executor
+    .update(accessTokens)
+    .set({ successorAccessToken: null, successorRefreshToken: null })
+    .where(
+      and(isNotNull(accessTokens.successorRefreshToken), lte(accessTokens.expiresAt, new Date())),
+    );
 }
 
 /**
@@ -516,7 +627,7 @@ export type ConnectedOAuthClient = {
   connectionCount: number;
 };
 
-/** One raw `oauth_access` row joined to its client, as read by `listOAuthClientsForOwner`.
+/** One raw token row joined to its client, as read by `listOAuthClientsForOwner`.
  * `clientCreatedAt` is the CLIENT's own registration time (`oauth_clients.created_at`) —
  * the stable source for `grantedAt` (review fix H1: `accessTokens.createdAt` marches
  * forward on every refresh, since `rotateRefreshToken` deletes+reinserts the access row;
@@ -526,6 +637,7 @@ type OwnerOAuthTokenRow = {
   clientCreatedAt: Date;
   lastUsedAt: Date | null;
   expiresAt: Date | null;
+  kind: string;
   clientName: string;
 };
 
@@ -543,7 +655,7 @@ function mergeOAuthClientRow(
 ): void {
   if (!row.clientId) return;
   const key = row.clientName.toLowerCase();
-  const isActive = row.expiresAt !== null && row.expiresAt > now;
+  const isActive = row.kind === 'oauth_access' && row.expiresAt !== null && row.expiresAt > now;
 
   const existing = groups.get(key);
   if (!existing) {
@@ -577,14 +689,16 @@ function mergeOAuthClientRow(
  * within a group: `clientIds` collects every id, `grantedAt` is the
  * earliest of the group's `oauth_clients.created_at` (registration time —
  * stable across refreshes, review fix H1), `lastUsedAt` is the latest use,
- * `activeTokenCount` counts non-expired access tokens. A group with zero
- * active tokens (every access token expired) is dropped entirely — revoke
- * already makes an app disappear, so a fully-expired app should read the
- * same way rather than lingering as a dead row (review fix M1). Sorted
- * most-recently-granted group first.
+ * `activeTokenCount` counts non-expired access tokens. A client is listed
+ * while it holds any unexpired access OR refresh token: an idle app with only
+ * a refresh token still has access. Sorted most-recently-granted group first.
  */
 export async function listOAuthClientsForOwner(): Promise<ConnectedOAuthClient[]> {
   const now = new Date();
+  const connectedClientIds = db
+    .select({ clientId: accessTokens.clientId })
+    .from(accessTokens)
+    .where(and(isNotNull(accessTokens.clientId), gt(accessTokens.expiresAt, now)));
 
   const rows = await db
     .select({
@@ -592,11 +706,12 @@ export async function listOAuthClientsForOwner(): Promise<ConnectedOAuthClient[]
       clientCreatedAt: oauthClients.createdAt,
       lastUsedAt: accessTokens.lastUsedAt,
       expiresAt: accessTokens.expiresAt,
+      kind: accessTokens.kind,
       clientName: oauthClients.name,
     })
     .from(accessTokens)
     .innerJoin(oauthClients, eq(accessTokens.clientId, oauthClients.id))
-    .where(eq(accessTokens.kind, 'oauth_access'))
+    .where(inArray(accessTokens.clientId, connectedClientIds))
     .orderBy(desc(oauthClients.createdAt));
 
   const groups = new Map<string, ConnectedOAuthClient>();
@@ -604,26 +719,42 @@ export async function listOAuthClientsForOwner(): Promise<ConnectedOAuthClient[]
     mergeOAuthClientRow(groups, row, now);
   }
 
-  return [...groups.values()]
-    .filter((group) => group.activeTokenCount > 0)
-    .sort((a, b) => b.grantedAt.getTime() - a.grantedAt.getTime());
+  return [...groups.values()].sort((a, b) => b.grantedAt.getTime() - a.grantedAt.getTime());
 }
 
-/** Revokes every token (access + refresh) issued to one OAuth client. The `oauth_clients` row itself is left in place — a harmless stale client with no tokens (see design doc's revoke semantics). */
+/**
+ * Ends tokens by expiring them. The rows stay until `cleanupExpiredOAuth`
+ * prunes them, and record when the client last had a token.
+ */
+async function expireTokens(executor: Executor, condition: SQL | undefined): Promise<void> {
+  await executor
+    .update(accessTokens)
+    .set({ expiresAt: new Date(), successorAccessToken: null, successorRefreshToken: null })
+    .where(condition);
+}
+
+/** Revokes every token and pending code of one OAuth client. The client registration stays. */
 export async function revokeOAuthClient(clientId: string): Promise<void> {
-  await db.delete(accessTokens).where(eq(accessTokens.clientId, clientId));
+  await db.transaction(async (tx) => {
+    await lockClients(tx, eq(oauthClients.id, clientId));
+    await expireTokens(tx, eq(accessTokens.clientId, clientId));
+    await tx.delete(oauthCodes).where(eq(oauthCodes.clientId, clientId));
+  });
 }
 
-/** Revokes every OAuth token (access + refresh) across every connected client — leaves manual `kind='bearer'` tokens untouched. */
+/** Revokes every OAuth token and pending code of every client — leaves manual `kind='bearer'` tokens untouched. */
 export async function revokeAllOAuthClients(): Promise<void> {
-  await db
-    .delete(accessTokens)
-    .where(
+  await db.transaction(async (tx) => {
+    await lockClients(tx);
+    await expireTokens(
+      tx,
       and(
         isNotNull(accessTokens.clientId),
         inArray(accessTokens.kind, ['oauth_access', 'oauth_refresh']),
       ),
     );
+    await tx.delete(oauthCodes);
+  });
 }
 
 /** Counts of rows removed by one `cleanupExpiredOAuth` pass. Logged (counts only, never token/client values) by the `oauth-cleanup` worker job. */
@@ -646,36 +777,17 @@ export type OAuthCleanupCounts = {
  * now-orphaned client hasn't been swept yet), in this order:
  *
  * 1. **Expired codes** — `oauth_codes` rows past `expiresAt`. These are
- *    already dead weight: `consumeAuthCode` deletes on successful exchange,
+ *    already dead weight: `consumeAuthCode` deletes on exchange,
  *    so a surviving expired row was abandoned mid-flow and can never be
  *    exchanged again (the `expiresAt` filter there excludes it already).
- * 2. **Expired tokens** — `access_tokens` rows with `kind IN
- *    ('oauth_access','oauth_refresh')` past `expiresAt`. Care taken here for
- *    Fix #1's refresh grace window (`rotateRefreshToken`): a just-rotated
- *    refresh row has its `expiresAt` pulled IN to `now + GRACE_MS` (still in
- *    the future) rather than deleted outright, specifically so a
- *    retried/racing rotation request can replay it idempotently within that
- *    window. This delete's plain `expiresAt < now()` filter naturally leaves
- *    such a row alone — it is not yet expired by definition while inside its
- *    grace window — so this pass never races or undermines that mechanism.
- *    Only genuinely-expired rows (grace window elapsed, or never rotated) are
- *    removed.
- * 3. **Orphaned clients** — `oauth_clients` rows with ZERO remaining
- *    references, run AFTER step 2 so a client whose only tokens just expired
- *    in this same pass is correctly collected too. "No remaining reference"
- *    means neither table with a `client_id` FK to `oauth_clients` still
- *    points at it: `access_tokens` (any kind/expiry — a client with even an
- *    expired-but-not-yet-swept token is not orphaned, though by this point in
- *    the transaction step 2 has already cleared expired ones) AND
- *    `oauth_codes` (a client with a live PENDING code — mid authorization-
- *    code flow, not yet exchanged or expired — must not be deleted out from
- *    under it). Both schemas declare `client_id` with `onDelete: 'cascade'`
- *    (see `access-tokens.ts`/`oauth-codes.ts`), so relying on the FK alone
- *    would happily cascade-delete a client that still has live rows —
- *    exactly the correctness bug this must avoid. Instead this uses an
- *    explicit `NOT EXISTS (access_tokens) AND NOT EXISTS (oauth_codes)`
- *    anti-join guard: a client is only ever deleted when truly unreferenced,
- *    regardless of what the FK's cascade action would otherwise permit.
+ * 2. **Expired tokens** — expired OAuth rows that a newer token row of the
+ *    same client supersedes, or that are older than the retention period. The
+ *    newest row of each client stays for that period to record when the
+ *    client last had a token. A rotated refresh row inside its grace window is
+ *    not expired, so it stays.
+ * 3. **Unused clients** — no token row, no code (see `isUnusedClient`; the FK
+ *    cascade would delete live rows, so the guard is explicit), and created
+ *    before the retention period. An app that returns within it keeps its id.
  *
  * Returns the count removed from each table (never token/client values) so
  * the caller can log volume without ever logging anything secret.
@@ -689,26 +801,35 @@ export async function cleanupExpiredOAuth(): Promise<OAuthCleanupCounts> {
       .where(lt(oauthCodes.expiresAt, now))
       .returning({ code: oauthCodes.code });
 
+    const retainedSince = new Date(now.getTime() - UNUSED_CLIENT_RETENTION_MS);
+    const newer = alias(accessTokens, 'newer_token');
     const deletedTokens = await tx
       .delete(accessTokens)
       .where(
         and(
           inArray(accessTokens.kind, ['oauth_access', 'oauth_refresh']),
           lt(accessTokens.expiresAt, now),
+          or(
+            lt(accessTokens.createdAt, retainedSince),
+            exists(
+              tx
+                .select()
+                .from(newer)
+                .where(
+                  and(
+                    eq(newer.clientId, accessTokens.clientId),
+                    gt(newer.createdAt, accessTokens.createdAt),
+                  ),
+                ),
+            ),
+          ),
         ),
       )
       .returning({ id: accessTokens.id });
 
     const deletedClients = await tx
       .delete(oauthClients)
-      .where(
-        and(
-          notExists(
-            tx.select().from(accessTokens).where(eq(accessTokens.clientId, oauthClients.id)),
-          ),
-          notExists(tx.select().from(oauthCodes).where(eq(oauthCodes.clientId, oauthClients.id))),
-        ),
-      )
+      .where(and(isUnusedClient(tx), lt(oauthClients.createdAt, retainedSince)))
       .returning({ id: oauthClients.id });
 
     return {

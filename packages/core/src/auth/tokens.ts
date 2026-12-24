@@ -85,7 +85,7 @@ export async function generateAccessToken(name: string): Promise<CreatedAccessTo
 }
 
 /**
- * Every access token, WITHOUT the hash or raw value — id/name/prefix/
+ * Every manual (`kind='bearer'`) access token, WITHOUT the hash or raw value — id/name/prefix/
  * created/last-used only. Ordered newest-first (matches the web UI's list).
  */
 export async function listAccessTokens(): Promise<AccessTokenSummary[]> {
@@ -98,14 +98,17 @@ export async function listAccessTokens(): Promise<AccessTokenSummary[]> {
       lastUsedAt: accessTokens.lastUsedAt,
     })
     .from(accessTokens)
+    .where(eq(accessTokens.kind, 'bearer'))
     .orderBy(desc(accessTokens.createdAt));
 
   return rows;
 }
 
-/** Deletes an access token by id. Returns whether a row was actually deleted (false = already gone/never existed). */
+/** Deletes a manual access token by id; OAuth rows are revoked per app (`oauth.ts`). Returns whether a row was actually deleted (false = already gone/never existed). */
 export async function revokeAccessToken(id: string): Promise<boolean> {
-  const result = await db.delete(accessTokens).where(eq(accessTokens.id, id));
+  const result = await db
+    .delete(accessTokens)
+    .where(and(eq(accessTokens.id, id), eq(accessTokens.kind, 'bearer')));
   return (result.rowCount ?? 0) > 0;
 }
 

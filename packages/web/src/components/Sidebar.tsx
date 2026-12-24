@@ -7,6 +7,7 @@ import { useAuth } from '../auth/AuthContext';
 import { formatCount } from '../lib/formatCount';
 import { useTheme } from '../theme/ThemeProvider';
 import { BrandMark } from './BrandMark';
+import { InlineRetry } from './InlineRetry';
 import { LibraryIcon, LogOutIcon, SearchIcon, SettingsIcon } from './NavIcons';
 import { NavItem, type NavItemVariant } from './NavItem';
 import { ReaderIcon } from './reader/ReaderIcon';
@@ -109,7 +110,12 @@ export const Sidebar = forwardRef<HTMLDivElement, SidebarProps>(function Sidebar
   const updateSettings = useUpdateSettings();
   const dark = theme === 'dark';
   const { data: counts } = useCounts();
-  const { data: tagsData, isError: tagsErrored, isLoading: tagsLoading } = useTags();
+  const {
+    data: tagsData,
+    isError: tagsErrored,
+    isLoading: tagsLoading,
+    refetch: refetchTags,
+  } = useTags();
   const { openSettings, closeSettings } = useSettings();
   const { state: authState, logout } = useAuth();
   const librarianReady = useLibrarianReady();
@@ -131,7 +137,7 @@ export const Sidebar = forwardRef<HTMLDivElement, SidebarProps>(function Sidebar
   };
 
   const activeTag = useMatch('/tags/:name')?.params.name;
-  const tags = tagsErrored ? [] : (tagsData?.tags ?? []);
+  const tags = tagsData?.tags ?? [];
 
   return (
     // tabIndex={-1} makes the drawer programmatically focusable (AppFrame
@@ -175,6 +181,9 @@ export const Sidebar = forwardRef<HTMLDivElement, SidebarProps>(function Sidebar
       <div className="silo-sidebar-sections">
         {librarianReady && <SidebarChats onNavigate={onNavigate} />}
         <SidebarFeeds onNavigate={onNavigate} />
+        {tagsErrored && tagsData && (
+          <InlineRetry message="Couldn't refresh" onRetry={() => refetchTags()} />
+        )}
         <SidebarTags
           tags={tags}
           activeTag={activeTag}

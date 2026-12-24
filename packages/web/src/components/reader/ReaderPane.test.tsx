@@ -311,3 +311,12 @@ describe('Sepia reader theme', () => {
     expect(pane(empty.container).dataset.readerTheme).toBeUndefined();
   });
 });
+
+it('gives each video its own player frame', () => {
+  const video = (id: string) =>
+    makeLink({ id, url: `https://www.youtube.com/watch?v=${id}`, extractedText: 'Video.' });
+  const view = show(video('jNQXAC9IVRw'));
+  const first = screen.getByTitle('YouTube video');
+  view.select(video('dQw4w9WgXcQ'));
+  expect(screen.getByTitle('YouTube video')).not.toBe(first);
+});

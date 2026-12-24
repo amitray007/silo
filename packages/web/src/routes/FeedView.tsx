@@ -88,7 +88,7 @@ export function FeedView() {
           </p>
         )}
         <div role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${tab}`}>
-          {feed.isError ? (
+          {feed.isError && !feed.data ? (
             <ErrorState error={feed.error as ApiError} />
           ) : (
             ListBody(

@@ -28,6 +28,7 @@ import { chatModelSettings, chatStreamingModel } from '../generation.js';
 import { languageModelFor } from '../model.js';
 import { compactConversation } from './compaction.js';
 import { answerCredential } from './credential.js';
+import { settleOldToolCalls } from './history.js';
 import { persona, promptVersion, requestContext } from './persona.js';
 import { reasoningTiming } from './reasoning-time.js';
 import { generateChatTitle } from './title.js';
@@ -86,12 +87,14 @@ export async function runLibrarian(request: LibrarianRequest): Promise<Response>
     if (!credential) throw new Error('Unavailable');
     const approvalSecret = librarianApprovalSecret();
     const tools = await librarianTools(getLibrarianToolSource(), approvalSecret, request.transient);
-    const originalMessages = await validateUIMessages({
-      messages: request.messages,
-      tools: Object.fromEntries(
-        Object.entries(tools).map(([name, tool]) => [name, { inputSchema: tool.inputSchema }]),
-      ),
-    });
+    const originalMessages = settleOldToolCalls(
+      await validateUIMessages({
+        messages: request.messages,
+        tools: Object.fromEntries(
+          Object.entries(tools).map(([name, tool]) => [name, { inputSchema: tool.inputSchema }]),
+        ),
+      }),
+    );
     const thinking = await getSetting('librarianThinking');
     const model = languageModelFor(credential);
     const titlePromise = request.initialTitle
@@ -132,7 +135,7 @@ export async function runLibrarian(request: LibrarianRequest): Promise<Response>
         smoothStream({ chunking: new Intl.Segmenter(undefined, { granularity: 'word' }) }),
       ],
       tools,
-      toolApproval,
+      toolApproval: toolApproval(originalMessages),
       ...(approvalSecret ? { experimental_toolApprovalSecret: approvalSecret } : {}),
       stopWhen: isStepCount(8),
       maxRetries: 2,
@@ -198,6 +201,9 @@ export async function runLibrarian(request: LibrarianRequest): Promise<Response>
                   return previous?.metadata == null || !isDeepStrictEqual(previous, message);
                 }),
             );
+        } catch (error) {
+          logAiFailure('librarian', promptVersion, 'save_failed');
+          throw error;
         } finally {
           request.endRun?.();
         }

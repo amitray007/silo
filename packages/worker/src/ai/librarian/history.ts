@@ -28,6 +28,28 @@ export function stubOldToolResults(
   });
 }
 
+function settledCall(part: UIMessage['parts'][number]): UIMessage['parts'][number] {
+  if (!('toolCallId' in part)) return part;
+  if (part.state !== 'approval-responded' && part.state !== 'input-available') return part;
+  if (part.state === 'approval-responded' && !part.approval.approved)
+    return { ...part, state: 'output-denied' } as UIMessage['parts'][number];
+  return {
+    ...part,
+    state: 'output-error',
+    errorText: 'The action did not finish.',
+  } as UIMessage['parts'][number];
+}
+
+/**
+ * A restart can leave a tool call without a result, which the provider rejects on every later
+ * turn. Close those in messages before the current one; the last may still be continuing.
+ */
+export function settleOldToolCalls<M extends UIMessage>(messages: M[]): M[] {
+  return messages.map((message, index) =>
+    index === messages.length - 1 ? message : { ...message, parts: message.parts.map(settledCall) },
+  );
+}
+
 /**
  * Answers imported from a quick action were never produced in this chat, so the model must not
  * treat them as its own words. Hand them over as context from the owner instead.

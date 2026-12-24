@@ -6,6 +6,7 @@ const yt = 'https://www.youtube-nocookie.com/embed/jNQXAC9IVRw?enablejsapi=1';
 describe('embedFor', () => {
   it.each([
     ['https://www.youtube.com/watch?v=jNQXAC9IVRw', 'youtube', yt],
+    ['https://music.youtube.com/watch?v=jNQXAC9IVRw', 'youtube', yt],
     ['https://youtu.be/jNQXAC9IVRw?t=90', 'youtube', `${yt}&start=90`],
     ['https://m.youtube.com/shorts/jNQXAC9IVRw?t=1m30s', 'youtube', `${yt}&start=90`],
     ['https://youtube.com/embed/jNQXAC9IVRw?t=1h2m3s', 'youtube', `${yt}&start=3723`],

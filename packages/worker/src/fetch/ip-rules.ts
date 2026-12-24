@@ -57,7 +57,15 @@ export function classifyIp(ip: string): IpClassification {
     return { safe: true };
   }
 
-  return classifyRange(addr.range());
+  return classifyRange(rangeOf(addr));
+}
+
+/** ipaddr.js calls the hex spelling of `::/96` unicast; nothing there is globally routable. */
+function rangeOf(addr: ipaddr.IPv4 | ipaddr.IPv6): string {
+  const range = addr.range();
+  const inZeroPrefix =
+    addr instanceof ipaddr.IPv6 && addr.parts.slice(0, 6).every((part) => part === 0);
+  return range === 'unicast' && inZeroPrefix ? 'reserved' : range;
 }
 
 function classifyRange(range: string): IpClassification {

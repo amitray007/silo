@@ -111,6 +111,16 @@ describe('final-DOM page sanitizer', () => {
     }
   });
 
+  it('keeps commas inside srcset addresses', () => {
+    const output = transformPage(
+      '<img srcset="/fetch/w_424,c_limit/a.jpg 424w, /fetch/w_848,c_limit/a.jpg 848w,/b.jpg">',
+      'https://cdn.example.org/post',
+    );
+    expect(new JSDOM(output).window.document.querySelector('img')?.getAttribute('srcset')).toBe(
+      'https://cdn.example.org/fetch/w_424,c_limit/a.jpg 424w, https://cdn.example.org/fetch/w_848,c_limit/a.jpg 848w, https://cdn.example.org/b.jpg',
+    );
+  });
+
   it('allows raster data images only, and removes non-http CSS and srcset targets', () => {
     const output = transformPage(
       `<img src="data:image/png;base64,AAAA"><a href="data:image/png;base64,AAAA">bad</a>

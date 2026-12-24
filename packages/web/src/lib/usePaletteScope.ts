@@ -44,6 +44,6 @@ export function usePaletteScope(): PaletteScope {
 
   if (feedMatch?.params.id) return { kind: 'feed', feedId: feedMatch.params.id };
   if (trashMatch) return { kind: 'trash' };
-  if (tagMatch?.params.name) return { kind: 'tag', tag: decodeURIComponent(tagMatch.params.name) };
+  if (tagMatch?.params.name) return { kind: 'tag', tag: tagMatch.params.name };
   return { kind: 'library' };
 }

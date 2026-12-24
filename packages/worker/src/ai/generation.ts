@@ -166,6 +166,32 @@ function omitProviderOption(settings: Settings, option: Option): boolean {
   return changed;
 }
 
+function lowestEffort(reasoning: AiCredential['model']['reasoning']) {
+  const supported: readonly string[] = ('efforts' in reasoning && reasoning.efforts) || [];
+  return EFFORTS.find((effort) => effort !== 'none' && supported.includes(effort)) ?? 'low';
+}
+
+/** A refused `none` rejects that value, not the reasoning setting: move up to the lowest effort. */
+function raiseRefusedNone(
+  settings: Settings,
+  model: AiCredential['model'],
+  rejected: Option | undefined,
+): boolean {
+  if (rejected !== 'reasoning' && rejected !== 'effort') return false;
+  const effort = lowestEffort(model.reasoning);
+  let changed = false;
+  if (settings.reasoning === 'none') {
+    settings.reasoning = effort;
+    changed = true;
+  }
+  for (const values of Object.values(settings.providerOptions ?? {})) {
+    if (values.reasoningEffort !== 'none') continue;
+    values.reasoningEffort = effort;
+    changed = true;
+  }
+  return changed;
+}
+
 function exhausted(error: unknown): boolean {
   if (NoObjectGeneratedError.isInstance(error)) return error.finishReason === 'length';
   if (!NoOutputGeneratedError.isInstance(error)) return false;
@@ -202,7 +228,7 @@ export async function withModelSettings<T>(
       return result;
     } catch (error) {
       delete retries.remember;
-      if (applyFallback(error, credential.kind, settings, retries)) continue;
+      if (applyFallback(error, credential, settings, retries)) continue;
       throw error;
     }
   }
@@ -210,11 +236,12 @@ export async function withModelSettings<T>(
 
 function applyFallback(
   error: unknown,
-  kind: AiCredential['kind'],
+  credential: AiCredential,
   settings: Settings,
   retries: { rejected?: Option; increasedBudget: boolean; remember?: Option },
 ): boolean {
-  const option = rejectedOption(error, kind);
+  const option = rejectedOption(error, credential.kind);
+  if (!retries.rejected && raiseRefusedNone(settings, credential.model, option)) return true;
   if (!retries.rejected && option && omitOption(settings, option)) {
     retries.rejected = option;
     retries.remember = option;
@@ -360,6 +387,7 @@ export function chatStreamingModel(
 ) {
   if (typeof model === 'string') throw new Error('Expected provider model');
   let started = false;
+  let noneRefused = false;
   return wrapLanguageModel({
     model,
     middleware: {
@@ -375,6 +403,7 @@ export function chatStreamingModel(
           }),
           structuredOutput: false,
         };
+        if (noneRefused) raiseRefusedNone(settings, credential.model, 'reasoning');
         const attempt = async () => {
           const { reasoning: _reasoning, ...rest } = params;
           const result = await model.doStream({
@@ -386,15 +415,27 @@ export function chatStreamingModel(
           started = true;
           return { ...result, stream };
         };
+        const refused = (error: unknown) =>
+          started ? undefined : rejectedOption(error, credential.kind);
+        let failure: unknown;
         try {
           return await attempt();
         } catch (error) {
-          const option = rejectedOption(error, credential.kind);
-          if (started || !option || !omitOption(settings, option)) throw error;
-          const result = await attempt();
-          rememberSettings(key, previous, option);
-          return result;
+          failure = error;
         }
+        if (raiseRefusedNone(settings, credential.model, refused(failure))) {
+          noneRefused = true;
+          try {
+            return await attempt();
+          } catch (error) {
+            failure = error;
+          }
+        }
+        const option = refused(failure);
+        if (!option || !omitOption(settings, option)) throw failure;
+        const result = await attempt();
+        rememberSettings(key, previous, option);
+        return result;
       },
     },
   });

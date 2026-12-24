@@ -43,6 +43,7 @@ type ExportedLink = {
   title: string | null;
   titleSource: Link['titleSource'];
   description: string | null;
+  descriptionSource: Link['descriptionSource'];
   imageUrl: string | null;
   siteName: string | null;
   sourceKind: string;
@@ -50,6 +51,7 @@ type ExportedLink = {
   extractedText: string | null;
   captureStatus: Link['captureStatus'];
   addedBy: Link['addedBy'];
+  source: Link['source'];
   notes: string | null;
   createdAt: string;
   updatedAt: string;
@@ -92,6 +94,7 @@ function toExportedLink(
     title: link.title,
     titleSource: link.titleSource,
     description: link.description,
+    descriptionSource: link.descriptionSource,
     imageUrl: link.imageUrl,
     siteName: link.siteName,
     sourceKind: link.sourceKind,
@@ -99,6 +102,7 @@ function toExportedLink(
     extractedText: link.extractedText,
     captureStatus: link.captureStatus,
     addedBy: link.addedBy,
+    source: link.source,
     notes: link.notes,
     createdAt: link.createdAt.toISOString(),
     updatedAt: link.updatedAt.toISOString(),
@@ -127,7 +131,7 @@ function toExportedLink(
   return exported;
 }
 
-/** The JSON/YAML envelope both lossless formats share. */
+/** The JSON/YAML envelope. */
 type ExportEnvelope = {
   version: number;
   exportedAt: string;

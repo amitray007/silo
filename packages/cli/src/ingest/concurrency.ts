@@ -7,7 +7,8 @@
  * a batch approach would let the whole batch wait on its slowest member
  * before starting the next batch). `onResult` fires after each item settles
  * (success or failure) so a caller can show live progress ("ingesting
- * 43/1381…") without waiting for the whole run.
+ * 43/1381…") without waiting for the whole run. Once `shouldStop` returns
+ * true, no further item starts.
  */
 export async function runWithConcurrency<T, R>(
   items: T[],
@@ -16,11 +17,12 @@ export async function runWithConcurrency<T, R>(
   onResult?: (
     result: { item: T; index: number } & ({ ok: true; value: R } | { ok: false; error: unknown }),
   ) => void,
+  shouldStop: () => boolean = () => false,
 ): Promise<void> {
   let nextIndex = 0;
 
   async function worker(): Promise<void> {
-    while (nextIndex < items.length) {
+    while (nextIndex < items.length && !shouldStop()) {
       const index = nextIndex;
       nextIndex += 1;
       const item = items[index];

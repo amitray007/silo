@@ -5,8 +5,10 @@ import type { Hono } from 'hono';
  * the route doc comment), so it's the only backstop against a client
  * registering absurdly large metadata. Values are generous for any real
  * connector (Claude/ChatGPT register one redirect_uri, a short name). */
-const MAX_CLIENT_NAME_LENGTH = 256;
+const MAX_CLIENT_NAME_LENGTH = 200;
 const MAX_REDIRECT_URIS = 20;
+const MAX_REDIRECT_URI_LENGTH = 2048;
+const MAX_GRANT_TYPES = 10;
 
 /** A DCR (RFC 7591) protocol error body — `{ error, error_description }`, the
  * OAuth-spec shape, DISTINCT from this API's own `ErrorEnvelope`
@@ -48,6 +50,15 @@ function validateRedirectUri(
       error: oauthError('invalid_client_metadata', 'Each redirect_uri must be a string'),
     };
   }
+  if (uri.length > MAX_REDIRECT_URI_LENGTH) {
+    return {
+      ok: false,
+      error: oauthError(
+        'invalid_redirect_uri',
+        `redirect_uri must be at most ${MAX_REDIRECT_URI_LENGTH} characters`,
+      ),
+    };
+  }
   let parsed: URL;
   try {
     parsed = new URL(uri);
@@ -61,6 +72,26 @@ function validateRedirectUri(
     };
   }
   return { ok: true, value: uri };
+}
+
+/** Keeps the string entries of `grant_types`; none means "use the default". */
+function parseGrantTypes(
+  raw: unknown,
+):
+  | { ok: true; value: string[] | undefined }
+  | { ok: false; error: { error: string; error_description: string } } {
+  if (!Array.isArray(raw)) return { ok: true, value: undefined };
+  if (raw.length > MAX_GRANT_TYPES) {
+    return {
+      ok: false,
+      error: oauthError(
+        'invalid_client_metadata',
+        `grant_types must contain at most ${MAX_GRANT_TYPES} entries`,
+      ),
+    };
+  }
+  const grantTypes = raw.filter((g): g is string => typeof g === 'string');
+  return { ok: true, value: grantTypes.length > 0 ? grantTypes : undefined };
 }
 
 /** Validates a DCR request body against the rules `registerOAuthRegisterRoutes`
@@ -112,10 +143,8 @@ function parseClientMetadata(
     redirectUris.push(validated.value);
   }
 
-  let grantTypes: string[] | undefined;
-  if (Array.isArray(body.grant_types)) {
-    grantTypes = body.grant_types.filter((g): g is string => typeof g === 'string');
-  }
+  const grantTypes = parseGrantTypes(body.grant_types);
+  if (!grantTypes.ok) return grantTypes;
 
   let tokenEndpointAuthMethod: string | undefined;
   if (typeof body.token_endpoint_auth_method === 'string') {
@@ -136,7 +165,7 @@ function parseClientMetadata(
     value: {
       clientName,
       redirectUris,
-      ...(grantTypes !== undefined && { grantTypes }),
+      ...(grantTypes.value !== undefined && { grantTypes: grantTypes.value }),
       ...(tokenEndpointAuthMethod !== undefined && { tokenEndpointAuthMethod }),
     },
   };

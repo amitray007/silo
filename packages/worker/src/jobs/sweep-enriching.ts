@@ -8,10 +8,12 @@
  */
 
 import {
+  ENRICH_ATTEMPT_CAP,
   enqueueEnrichment,
   findStrandedEnriching,
   requestRetry,
   restoreHeldFull,
+  settleGiveUp,
 } from '@silo/core';
 import { db } from '@silo/db';
 import type { PgBoss } from 'pg-boss';
@@ -67,11 +69,15 @@ export async function runSweepEnriching(): Promise<{ found: number; reenqueued: 
   const stranded = await findStrandedEnriching({ staleMinutes, limit: SWEEP_BATCH_LIMIT });
 
   let reenqueued = 0;
-  for (const { id } of stranded) {
+  for (const { id, attempts } of stranded) {
     try {
       // A run held at `full` that keeps failing is put back to `full`, not
       // re-kicked forever.
       if (await restoreHeldFull(id)) {
+        continue;
+      }
+      if (attempts >= ENRICH_ATTEMPT_CAP) {
+        await settleGiveUp(id);
         continue;
       }
       // requestRetry is live-scoped and only accepts partial/bare/enriching —

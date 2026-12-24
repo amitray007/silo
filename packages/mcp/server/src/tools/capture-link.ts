@@ -2,8 +2,8 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { CreateLinkInput } from '@silo/core';
 import {
-  canonicalize,
   captureMany,
+  captureUrl,
   createLink,
   getById,
   loadUrlCleaner,
@@ -172,13 +172,11 @@ async function runSingleCapture(input: CaptureLinkSingleInput): Promise<CallTool
   const { url, tags, note, sourceKind } = input;
 
   // Decision 1 (plan 004): the URL guard is edge validation, not business
-  // logic — canonicalize() is the single trust boundary (see
+  // logic — captureUrl() is the single trust boundary (see
   // canonicalize.ts's doc comment on javascript:/data:/file:/over-length
-  // rejection). A `!ok` url is REJECTED here rather than handed to
-  // `core.createLink` (which would still store it, un-deduped, with an
-  // `#unsafe-<uuid>` canonical suffix) — nothing is saved.
-  const canon = canonicalize(url);
-  if (!canon.ok) {
+  // rejection). A rejected url gets this tool error instead of the
+  // `InvalidUrlError` that `core.createLink` throws for it.
+  if (!captureUrl(url)) {
     return {
       isError: true,
       content: [

@@ -6,7 +6,7 @@ name: Release
 # config), so a change to web/api/mcp/core never triggers a release here. See
 # docs/releasing.md + docs/superpowers/specs/2026-07-11-releases-and-versioning.md.
 #
-# Flow: detect changed paths in the pushed range -> @silo/release computes which
+# Flow: detect paths changed since the last bump -> @silo/release computes which
 # distributables to bump (patch by default; #minor/#major in a commit overrides)
 # and writes the new versions -> commit the bump [skip ci] -> per distributable,
 # build its artifact, tag it, and cut a GitHub Release with the artifact
@@ -46,7 +46,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # need history to diff the pushed range + push the bump commit
+          # The tip of main, not the pushed commit: an earlier run may have pushed its bump since.
+          ref: main
+          fetch-depth: 0 # need history to diff since the last bump + push the bump commit
           # RELEASE_TOKEN (a fine-grained PAT scoped to this repo with Contents:
           # write) is required to push the bump commit + tags: the `protect-main`
           # ruleset blocks the default GITHUB_TOKEN (github-actions[bot] isn't a
@@ -60,9 +62,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
 
-      # The paths changed by this push, and the pushed commits' messages
-      # (NUL-separated so a multi-line message can't split wrong) — handed to the
-      # release runner via env, matching run.ts's contract.
+      # The paths and commit messages on main since the last version bump, handed to the
+      # release runner via env, matching run.ts's contract. A run that was cancelled or lost
+      # the race to push is covered by the next one, because its changes are still after that bump.
       - name: compute changed paths + commit messages
         id: ctx
         env:
@@ -97,11 +99,10 @@ jobs:
             exit 0
           fi
 
-          BEFORE='${{ github.event.before }}'
-          AFTER='${{ github.sha }}'
-          # On the branch's very first push, `before` is all-zeros — fall back to
-          # diffing against the parent so we don't try to release the whole repo.
-          if [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+          AFTER="$(git rev-parse HEAD)"
+          BEFORE="$(git log -1 --format=%H --grep='^chore(release): version bump')"
+          # With no bump yet, diff against the parent so we don't try to release the whole repo.
+          if [ -z "$BEFORE" ]; then
             BEFORE="$(git rev-parse "${AFTER}^" 2>/dev/null || echo "$AFTER")"
           fi
           {
@@ -109,8 +110,8 @@ jobs:
             git diff --name-only "$BEFORE" "$AFTER"
             echo '__EOF__'
           } >> "$GITHUB_OUTPUT"
-          # NUL-join the commit messages into one env-safe value.
-          MSGS="$(git log --format=%B "$BEFORE".."$AFTER" | tr '\n' ' ')"
+          # Only the bump markers: every message together can pass the size limit of one variable.
+          MSGS="$(git log --format=%B "$BEFORE".."$AFTER" | grep -oE '#(minor|major)' | sort -u | tr '\n' ' ' || true)"
           echo "messages=$MSGS" >> "$GITHUB_OUTPUT"
 
       - name: plan releases (bump versions in place)

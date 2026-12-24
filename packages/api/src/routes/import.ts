@@ -17,16 +17,8 @@ const MAX_IMPORT_BODY_BYTES = 25 * 1024 * 1024;
  * method file, U2). Success returns the `ImportResult` summary
  * (`{version, total, created, merged, skipped}`) as the response body.
  *
- * TOKEN-GATED, same treatment as `POST /api/ingest`
- * (`ingest-auth.ts`/`routes/ingest.ts`): an import file's `sourceData` field
- * is caller-supplied, unverified metadata — the same injection surface
- * `/api/ingest` exists to close off — so this route reuses that route's
- * ALWAYS-CLOSED gate verbatim (`checkIngestAuth`, unset `SILO_API_TOKEN` ⇒
- * 401 on every request, never falls open on a default loopback setup) and
- * its generic-401 response discipline: `auth.reason` (`token_not_configured`
- * vs `missing_or_invalid_token`) is logged server-side only, never leaked in
- * the response body, so a prober can't learn whether import is enabled at
- * all on a reachable-but-unauthenticated host.
+ * Auth is `importAuth` (`ingest-auth.ts`), mounted in `app.ts`: a signed-in
+ * web session, a bearer token, or, on an open instance, the CSRF header.
  *
  * The app-level bodyLimit enforces the 25 MiB cap on the stream before
  * JSON parsing, including requests without Content-Length. The header check

@@ -107,21 +107,83 @@ it('hides a pending copy as soon as the saved row shows, with no gap', async () 
   expect(withPendingHighlights([saved], pending)).toEqual([saved]);
 });
 
-it('removes the pending row and rejects when the create fails', async () => {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async () => reply({ error: 'x', message: 'no' }, 500)),
-  );
+it('keeps the row when the create fails and saves it, with its edits, on retry', async () => {
+  const fetchMock = vi
+    .fn()
+    .mockImplementationOnce(async () => reply({ error: 'x', message: 'no' }, 500))
+    .mockImplementation(async () => reply({ highlight: server({ note: 'typed' }) }, 201));
+  vi.stubGlobal('fetch', fetchMock);
   const { result } = renderHook(() => useHighlightWrites('a', cached()), { wrapper });
   let added!: ReturnType<typeof result.current.add>;
+  let edited!: Promise<void>;
   act(() => {
     added = result.current.add(draft);
+    edited = result.current.edit(added.id, { note: 'typed' });
   });
   await act(async () => {
     await expect(added.saved).rejects.toBeDefined();
+    await edited;
   });
-  expect(result.current.pending).toEqual([]);
-  expect(cached()).toEqual([]);
+  expect(result.current.pending.map((row) => row.note)).toEqual(['typed']);
+  expect(result.current.unsaved).toBe('highlight');
+
+  await act(async () => result.current.retry());
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)).note).toBe('typed');
+  expect(cached().map((h) => h.id)).toEqual(['real-1']);
+  expect(result.current.unsaved).toBeNull();
+});
+
+it('keeps a refused note on the row and sends it again on retry', async () => {
+  client.setQueryData<LinkResponse>(queryKeys.link('a'), {
+    link: makeLink({ id: 'a', highlights: [server({ note: 'old' })] }),
+  });
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockImplementationOnce(async () => reply({ error: 'x', message: 'no' }, 500))
+      .mockImplementationOnce(async () => reply({ error: 'x', message: 'no' }, 500))
+      .mockImplementation(async () => reply({ highlight: server({ note: 'new' }) })),
+  );
+  const { result } = renderHook(() => useHighlightWrites('a', cached()), { wrapper });
+  const shown = () =>
+    withPendingHighlights(cached(), result.current.pending, result.current.drafts)[0]?.note;
+  await act(async () => {
+    await result.current.edit('real-1', { note: 'new' }).catch(() => {});
+  });
+  expect(shown()).toBe('new');
+  await act(async () => {
+    await result.current.edit('real-1', { color: 'pink' }).catch(() => {});
+  });
+  expect(shown()).toBe('new');
+  expect(result.current.unsaved).toBe('note');
+
+  await act(async () => result.current.retry());
+  expect(cached()[0]?.note).toBe('new');
+  expect(result.current.unsaved).toBeNull();
+});
+
+it('sends a failed change along with the edit waiting behind it', async () => {
+  client.setQueryData<LinkResponse>(queryKeys.link('a'), {
+    link: makeLink({ id: 'a', highlights: [server()] }),
+  });
+  const fetchMock = vi
+    .fn()
+    .mockImplementationOnce(async () => reply({ error: 'x', message: 'no' }, 500))
+    .mockImplementation(async () => reply({ highlight: server() }));
+  vi.stubGlobal('fetch', fetchMock);
+  const { result } = renderHook(() => useHighlightWrites('a', cached()), { wrapper });
+  await act(async () => {
+    await Promise.all([
+      result.current.edit('real-1', { note: 'kept' }),
+      result.current.edit('real-1', { color: 'green' }),
+    ]);
+  });
+  expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+    note: 'kept',
+    color: 'green',
+  });
 });
 
 it('applies an edit at once and keeps it when the server agrees', async () => {
@@ -255,6 +317,30 @@ it('removes at once and puts the highlight back where it was when the delete fai
     await expect(done).rejects.toBeDefined();
   });
   expect(cached().map((h) => h.id)).toEqual(['x1', 'x2', 'x3']);
+});
+
+it('restores a highlight as it was before the failed delete, not as it was created', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url: string, init: RequestInit) => {
+      if (init.method === 'POST') return reply({ highlight: server() }, 201);
+      if (init.method === 'PATCH') return reply({ highlight: server({ note: 'later' }) });
+      return reply({ error: 'x', message: 'no' }, 500);
+    }),
+  );
+  const { result } = renderHook(() => useHighlightWrites('a', cached()), { wrapper });
+  let added!: ReturnType<typeof result.current.add>;
+  await act(async () => {
+    added = result.current.add(draft);
+    await added.saved;
+  });
+  await act(async () => {
+    await result.current.edit(added.id, { note: 'later' });
+  });
+  await act(async () => {
+    await result.current.remove(added.id).catch(() => {});
+  });
+  expect(cached()).toMatchObject([{ id: 'real-1', note: 'later' }]);
 });
 
 it('deletes through DELETE /api/highlights/:id', async () => {

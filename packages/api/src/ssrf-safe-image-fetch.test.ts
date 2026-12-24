@@ -86,6 +86,19 @@ describe('fetchImageSafely — IP classification (real classifier, no bypass)', 
     expect(result.ok).toBe(false);
   });
 
+  it('blocks an IPv4-compatible IPv6 address in hex form', async () => {
+    // The reachable first address would be pinned if the second one passed.
+    const result = await fetchImageSafely(`http://compat-target.example:${port}/img.png`, {
+      resolver: () =>
+        Promise.resolve([
+          { address: '127.0.0.1', family: 4 },
+          { address: '::a9fe:a9fe', family: 6 },
+        ]),
+      allowLoopbackForTests: true,
+    });
+    expect(result.ok).toBe(false);
+  });
+
   it('blocks an IPv4-mapped-IPv6 private address (the classic unwrap bypass)', async () => {
     const result = await fetchImageSafely('http://mapped-target.example/img.png', {
       resolver: () => Promise.resolve([{ address: '::ffff:10.0.0.5', family: 6 }]),

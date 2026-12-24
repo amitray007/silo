@@ -10,6 +10,7 @@ import {
   useUpdateSettings,
 } from '../../api/hooks';
 import type { AccessTokenJson, ConnectedOAuthClient } from '../../api/types';
+import { raiseNotice } from '../../lib/notices';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { Skeleton } from '../Skeleton';
 import { copyLabel, useCopyFlash } from './copyFlash';
@@ -335,6 +336,8 @@ function ConnectedAppsSection() {
     setPendingName(client.clientName);
     try {
       await Promise.all(client.clientIds.map((id) => revokeClient.mutateAsync(id)));
+    } catch {
+      raiseNotice(`Couldn't revoke ${client.clientName}. Try again.`);
     } finally {
       setPendingName(null);
     }

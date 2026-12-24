@@ -1,6 +1,6 @@
 import { readAppPassword } from '@silo/core';
 import type { Hono } from 'hono';
-import { hasValidSessionCookie } from '../session-cookie.js';
+import { renewSessionCookie } from '../session-cookie.js';
 import { bearerToken, readTokenEnv, timingSafeEqual } from '../token-auth.js';
 
 /**
@@ -21,7 +21,8 @@ import { bearerToken, readTokenEnv, timingSafeEqual } from '../token-auth.js';
  * ALWAYS returns 200: this endpoint reports auth state, it never enforces
  * it, and it never leaks whether a *specific* wrong token/cookie was close
  * (the timing-safe compare + a boolean-only response keep it from becoming
- * an oracle). No DB access (bearer DB-tokens are intentionally NOT checked
+ * an oracle). A valid session cookie is set again, so a session in use does
+ * not expire. No DB access (bearer DB-tokens are intentionally NOT checked
  * here, same as before this upgrade — only the env token and the session
  * cookie, both DB-free checks).
  */
@@ -39,7 +40,7 @@ export function registerAuthRoutes(app: Hono): void {
       presented !== undefined &&
       timingSafeEqual(presented, expectedToken);
 
-    const validCookie = !validBearer && (await hasValidSessionCookie(c));
+    const validCookie = !validBearer && (await renewSessionCookie(c));
 
     return c.json({ authRequired: true, authenticated: validBearer || validCookie });
   });

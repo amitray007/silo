@@ -21,12 +21,17 @@ const DEFAULT_SETTINGS: Settings = {
   token: '',
 };
 
+/** A server address as request paths expect it: no surrounding spaces, no trailing slash. */
+export function normalizeBaseUrl(value: string): string {
+  return value.trim().replace(/\/+$/, '');
+}
+
 /** Reads settings from `chrome.storage.local`, falling back to defaults for any unset field. */
 export async function getSettings(): Promise<Settings> {
   const stored = await chrome.storage.local.get(STORAGE_KEY);
   const raw = stored[STORAGE_KEY] as Partial<Settings> | undefined;
   return {
-    baseUrl: raw?.baseUrl?.trim() || DEFAULT_SETTINGS.baseUrl,
+    baseUrl: normalizeBaseUrl(raw?.baseUrl ?? '') || DEFAULT_SETTINGS.baseUrl,
     token: raw?.token ?? DEFAULT_SETTINGS.token,
   };
 }

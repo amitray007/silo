@@ -58,7 +58,6 @@ export function TrashRow({
     <ListRow
       link={link}
       busy={restore.isPending}
-      error={restore.isError ? "Couldn't restore this link. Try again." : undefined}
       onRemove={() => restore.mutate(link.id)}
       onDelete={() => onDelete(link.id)}
       purge={purgeCountdownDays(link.deletedAt, purgeWindowDays)}

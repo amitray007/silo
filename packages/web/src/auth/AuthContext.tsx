@@ -43,6 +43,8 @@ export type LoginResult =
 
 interface AuthContextValue {
   state: AuthState;
+  /** The app has had a session in this page load and the owner has not logged out. */
+  sessionHeld: boolean;
   /** True only for the specific case where the initial check failed to reach the server at all (distinct from "reached it and got a 401/invalid session"), so `LoginGate` can show a "couldn't reach the server" note instead of the generic "wrong password" copy. */
   checkUnreachable: boolean;
   /**
@@ -82,6 +84,14 @@ function requestFailureMessage(error: unknown): string {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>('loading');
   const [checkUnreachable, setCheckUnreachable] = useState(false);
+  const [sessionHeld, setSessionHeld] = useState(false);
+
+  const applyCheck = useCallback((response: AuthCheckResponse) => {
+    const next = classify(response);
+    setCheckUnreachable(false);
+    setState(next);
+    if (next !== 'needs-login') setSessionHeld(true);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -95,8 +105,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // the gate.
         const response = await apiGet<AuthCheckResponse>('/api/auth/check');
         if (cancelled) return;
-        setCheckUnreachable(false);
-        setState(classify(response));
+        applyCheck(response);
       } catch {
         if (cancelled) return;
         // The check itself failed to load (network down, API unreachable,
@@ -117,7 +126,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [applyCheck]);
 
   useEffect(
     () =>
@@ -131,35 +140,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const login = useCallback(async (password: string): Promise<LoginResult> => {
-    try {
-      await apiPost('/api/login', { password, ...(isEmbedded() ? { embedded: true } : {}) });
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 401) {
-        return { kind: 'wrong-password', message: "That password didn't work." };
+  const login = useCallback(
+    async (password: string): Promise<LoginResult> => {
+      try {
+        await apiPost('/api/login', { password, ...(isEmbedded() ? { embedded: true } : {}) });
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) {
+          return { kind: 'wrong-password', message: "That password didn't work." };
+        }
+        return { kind: 'request-failed', message: requestFailureMessage(error) };
       }
-      return { kind: 'request-failed', message: requestFailureMessage(error) };
-    }
 
-    // The server just set the silo_session cookie — re-run the check
-    // (now cookie-bearing) to confirm it actually landed before flipping to
-    // 'authed'. This mirrors the mount-time check's own honesty: we don't
-    // assume success from a 200 alone.
-    try {
-      const response = await apiGet<AuthCheckResponse>('/api/auth/check');
-      if (!response.authRequired || response.authenticated) {
-        setCheckUnreachable(false);
-        setState(classify(response));
-        return { kind: 'success' };
+      // The server just set the silo_session cookie — re-run the check
+      // (now cookie-bearing) to confirm it actually landed before flipping to
+      // 'authed'. This mirrors the mount-time check's own honesty: we don't
+      // assume success from a 200 alone.
+      try {
+        const response = await apiGet<AuthCheckResponse>('/api/auth/check');
+        if (!response.authRequired || response.authenticated) {
+          applyCheck(response);
+          return { kind: 'success' };
+        }
+        return {
+          kind: 'session-blocked',
+          message: 'Your password was accepted, but this browser did not retain the session.',
+        };
+      } catch (error) {
+        return { kind: 'request-failed', message: requestFailureMessage(error) };
       }
-      return {
-        kind: 'session-blocked',
-        message: 'Your password was accepted, but this browser did not retain the session.',
-      };
-    } catch (error) {
-      return { kind: 'request-failed', message: requestFailureMessage(error) };
-    }
-  }, []);
+    },
+    [applyCheck],
+  );
 
   const logout = useCallback(async (): Promise<void> => {
     // Always 200 server-side (docs/superpowers/specs/2026-07-11-web-auth-cookie-upgrade.md)
@@ -175,12 +186,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Best-effort — the UI transition below happens either way.
     } finally {
       setCheckUnreachable(false);
+      setSessionHeld(false);
       setState('needs-login');
     }
   }, []);
 
   return (
-    <AuthContext.Provider value={{ state, checkUnreachable, login, logout }}>
+    <AuthContext.Provider value={{ state, sessionHeld, checkUnreachable, login, logout }}>
       {children}
     </AuthContext.Provider>
   );

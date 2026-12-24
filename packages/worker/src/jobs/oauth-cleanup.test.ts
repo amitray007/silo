@@ -56,7 +56,7 @@ describeIfPg('runOAuthCleanup (integration)', () => {
     await rawDb.delete(oauthClients);
   });
 
-  it('removes an expired access token and its now-orphaned client via the job handler', async () => {
+  it('removes expired tokens and the unused client once they are past retention', async () => {
     const { accessTokens, oauthClients } = await import('@silo/db');
 
     const client = await core.registerOAuthClient({
@@ -72,6 +72,10 @@ describeIfPg('runOAuthCleanup (integration)', () => {
       .update(accessTokens)
       .set({ expiresAt: new Date(Date.now() - 1000) })
       .where(eq(accessTokens.clientId, client.id));
+
+    const longAgo = new Date(Date.now() - 91 * 24 * 60 * 60 * 1000);
+    await rawDb.update(accessTokens).set({ createdAt: longAgo });
+    await rawDb.update(oauthClients).set({ createdAt: longAgo });
 
     await oauthCleanupMod.runOAuthCleanup();
 

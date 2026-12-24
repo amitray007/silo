@@ -100,8 +100,16 @@ function classifyIp(ip: string, allowLoopback: boolean): { safe: boolean } {
     const range = addr.toIPv4Address().range();
     return { safe: range === 'unicast' || (allowLoopback && range === 'loopback') };
   }
-  const range = addr.range();
+  const range = rangeOf(addr);
   return { safe: range === 'unicast' || (allowLoopback && range === 'loopback') };
+}
+
+/** ipaddr.js calls the hex spelling of `::/96` unicast; nothing there is globally routable. */
+function rangeOf(addr: ipaddr.IPv4 | ipaddr.IPv6): string {
+  const range = addr.range();
+  const inZeroPrefix =
+    addr instanceof ipaddr.IPv6 && addr.parts.slice(0, 6).every((part) => part === 0);
+  return range === 'unicast' && inZeroPrefix ? 'reserved' : range;
 }
 
 function stripIpv6Brackets(hostname: string): string {

@@ -58,8 +58,8 @@ export function useHighlights({
   const { add, edit, remove: removeRow, resolveId } = writes;
   // A new highlight shows while it saves, even if the link refetches in between.
   const items = useMemo(
-    () => withPendingHighlights(link.highlights ?? NONE, writes.pending),
-    [link.highlights, writes.pending],
+    () => withPendingHighlights(link.highlights ?? NONE, writes.pending, writes.drafts),
+    [link.highlights, writes.pending, writes.drafts],
   );
   // A list row has no highlights until the link's detail arrives; writing before then would be lost.
   const canWrite = writable && link.highlights !== undefined;
@@ -124,7 +124,8 @@ export function useHighlights({
         color: chosen,
         ...(opts.answer ? { note: opts.answer } : {}),
       });
-      saved.catch(fail("Couldn't save the highlight"));
+      // `unsaved` reports it, with a retry.
+      saved.catch(() => {});
       setColor(chosen);
       pulseRange(pending.range);
       if (!opts.answer) {
@@ -134,7 +135,7 @@ export function useHighlights({
       if (opts.note) setOpenNote(id, true);
       return saved;
     },
-    [pending, map, canWrite, resolved, add, setColor, clear, fail, setOpenNote],
+    [pending, map, canWrite, resolved, add, setColor, clear, setOpenNote],
   );
 
   // Colours the toolbar picker must turn off for the current selection.
@@ -187,9 +188,9 @@ export function useHighlights({
   );
   const setNote = useCallback(
     (id: string, note: string) => {
-      edit(id, { note: note === '' ? null : note }).catch(fail("Couldn't save the note"));
+      edit(id, { note: note === '' ? null : note }).catch(() => {});
     },
-    [edit, fail],
+    [edit],
   );
   const remove = useCallback(
     (id: string) => {
@@ -233,7 +234,8 @@ export function useHighlights({
     remove,
     jump,
     report,
-    error,
+    error: error ?? (writes.unsaved && `Couldn't save the ${writes.unsaved}`),
+    retry: writes.unsaved ? writes.retry : null,
     prose,
     scroll,
   };

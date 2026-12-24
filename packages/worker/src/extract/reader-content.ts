@@ -4,6 +4,7 @@ import { JSDOM, VirtualConsole } from 'jsdom';
 import { type EditorCode, restoreCodeEditors } from './code-editors.js';
 import { readerText } from './reader-text.js';
 import { enrichRichBlocks } from './rich-blocks.js';
+import { srcsetCandidates } from './srcset.js';
 
 const MATH_TAGS = [
   'math',
@@ -342,14 +343,10 @@ function rewriteLinks(body: HTMLBodyElement, finalUrl: string): void {
 function responsiveSource(image: Element): string | null {
   let best: string | null = null;
   let largest = 0;
-  // A candidate URL may contain commas (Substack/Cloudinary). Only whitespace
-  // plus a width/density descriptor ends it; commas are separators after that.
-  const candidates = /(?:^|\s*,\s*)(\S+)\s+(\d+(?:\.\d+)?)[wx](?=\s*(?:,|$))/g;
-  for (const match of (image.getAttribute('srcset') ?? '').matchAll(candidates)) {
-    const source = match[1];
-    const score = Number(match[2]);
-    if (source && score > largest) {
-      best = source;
+  for (const { url, descriptor } of srcsetCandidates(image.getAttribute('srcset') ?? '')) {
+    const score = Number(/^(\d+(?:\.\d+)?)[wx]$/.exec(descriptor)?.[1] ?? 0);
+    if (score > largest) {
+      best = url;
       largest = score;
     }
   }

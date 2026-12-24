@@ -2,6 +2,7 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { BundledTheme } from 'shiki';
 import type { PluginConfig } from 'streamdown';
 import { mermaidConfig } from '../diagramPalette';
+import { diagramLoadsResources } from '../diagramSource';
 
 type Block = 'code' | 'math' | 'mermaid';
 
@@ -26,6 +27,17 @@ const triggers: Record<Block, RegExp> = {
 let loaded: PluginConfig = {};
 const requested = new Set<Block>();
 const listeners = new Set<() => void>();
+
+type Mermaid = ReturnType<NonNullable<PluginConfig['mermaid']>['getMermaid']>;
+
+/** A refused source reaches Streamdown's error view, like one Mermaid cannot parse. */
+const withoutResources = (engine: Mermaid): Mermaid => ({
+  initialize: (config) => engine.initialize(config),
+  render: async (id, source) => {
+    if (diagramLoadsResources(source)) throw new Error('Diagram loads resources');
+    return engine.render(id, source);
+  },
+});
 
 function load(block: Block) {
   if (requested.has(block)) return;
@@ -77,7 +89,8 @@ export function useRichBlocks(answer: string): PluginConfig {
       ...rest,
       mermaid: {
         ...mermaid,
-        getMermaid: () => mermaid.getMermaid(mermaidConfig(document.documentElement)),
+        getMermaid: () =>
+          withoutResources(mermaid.getMermaid(mermaidConfig(document.documentElement))),
       },
     };
   }, [plugins, theme]);

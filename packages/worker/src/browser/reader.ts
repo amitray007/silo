@@ -46,8 +46,7 @@ export class BrowserReader {
 
   run(url: string, signal?: AbortSignal): Promise<BrowserResult | undefined> {
     if (this.closed || signal?.aborted || this.queue.length >= 10) {
-      this.resultLog(url, 'failed');
-      return Promise.resolve(undefined);
+      return Promise.resolve(this.skipped(url));
     }
     return new Promise((resolve) => {
       const job: Job = { url, signal, resolve, cancel: () => {} };
@@ -55,13 +54,19 @@ export class BrowserReader {
         const index = this.queue.indexOf(job);
         if (index !== -1) this.queue.splice(index, 1);
         signal?.removeEventListener('abort', job.cancel);
-        this.resultLog(url, 'failed');
-        resolve(undefined);
+        resolve(this.skipped(url));
       };
       signal?.addEventListener('abort', job.cancel, { once: true });
       this.queue.push(job);
       void this.drain();
     });
+  }
+
+  /** A page given up on without rendering stays due for a later render, except at shutdown. */
+  private skipped(url: string): BrowserResult | undefined {
+    const outcome = this.closed ? 'failed' : 'pending';
+    this.resultLog(url, outcome);
+    return this.closed ? undefined : { renderPending: true, renderOutcome: outcome };
   }
 
   private async drain(): Promise<void> {
@@ -103,7 +108,7 @@ export class BrowserReader {
   }
 
   private async runNext(url: string, signal?: AbortSignal): Promise<BrowserResult | undefined> {
-    if (this.closed || signal?.aborted) return undefined;
+    if (this.closed || signal?.aborted) return this.skipped(url);
     if (Date.now() < this.retryAt) {
       this.resultLog(url, 'pending');
       return { renderPending: true, renderOutcome: 'pending' };

@@ -131,7 +131,9 @@ const PAGE_STYLES = `
   }
   p { margin: 0; font-size: 14px; line-height: 1.5; color: #ede5d8; }
   p.muted { color: #a89a87; }
-  strong { font-weight: 500; color: #ede5d8; }
+  strong { font-weight: 500; color: #ede5d8; overflow-wrap: anywhere; }
+  .destination { display: flex; flex-direction: column; gap: 6px; }
+  .destination strong { font-size: 16px; }
   .field { display: flex; flex-direction: column; gap: 6px; }
   label { font-size: 13px; color: #a89a87; }
   input {
@@ -191,12 +193,21 @@ function renderLogin(query: string, csrfToken: string, error?: string): string {
   );
 }
 
-function renderConsent(clientName: string, query: string, csrfToken: string): string {
+function renderConsent(
+  { clientName, redirectUri }: ValidatedAuthorize,
+  query: string,
+  csrfToken: string,
+): string {
   return htmlShell(
     'silo — authorize',
     `<div class="card">
       <h1>Authorization request</h1>
       <p><strong>${escapeHtml(clientName)}</strong> is requesting access to your silo library.</p>
+      <p class="muted">The app chose this name itself. Silo cannot verify it.</p>
+      <div class="destination">
+        <p class="muted">If you approve, access goes to</p>
+        <p><strong>${escapeHtml(new URL(redirectUri).host)}</strong></p>
+      </div>
       <form method="POST" action="/oauth/authorize?${escapeHtml(query)}">
         <input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}" />
         <div class="actions">
@@ -452,7 +463,7 @@ async function handleAuthorizeLogin(c: Context): Promise<Response> {
   });
 
   const consentCsrfToken = (await mintCsrfToken(c)) ?? '';
-  return c.html(renderConsent(validated.value.clientName, query, consentCsrfToken));
+  return c.html(renderConsent(validated.value, query, consentCsrfToken));
 }
 
 /**
@@ -500,7 +511,7 @@ export function registerOAuthAuthorizeRoutes(app: Hono): void {
     const session = await requireSession(c);
     if (!session.ok) return session.response;
     const csrfToken = (await mintCsrfToken(c)) ?? '';
-    return c.html(renderConsent(session.value.clientName, session.query, csrfToken));
+    return c.html(renderConsent(session.value, session.query, csrfToken));
   });
 
   app.post('/oauth/authorize/login', handleAuthorizeLogin);

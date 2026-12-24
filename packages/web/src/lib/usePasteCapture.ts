@@ -61,7 +61,7 @@ export function isTextEntryElement(target: EventTarget | null): boolean {
  * - Reads `event.clipboardData` (not `navigator.clipboard.readText()`, which
  *   is async and permission-gated) — the synchronous paste-event API needs
  *   no permission prompt and matches what "paste" actually means here.
- * - Only fires for text that `looksLikeUrl` accepts; anything else (a
+ * - Only fires for an explicit `http(s)://` address; anything else (a
  *   sentence, a code snippet, an image paste with no text representation) is
  *   silently ignored — no error, no chrome, exactly per the build brief
  *   ("silently ignore non-URLs, NO error shown").
@@ -77,14 +77,15 @@ export function isTextEntryElement(target: EventTarget | null): boolean {
  * "owning" component for it to live inside.
  */
 export function usePasteCapture(currentTag?: string): void {
-  const captureLink = useCaptureLink();
+  const captureLink = useCaptureLink({ notifyFailure: true });
 
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
       if (isTextEntryElement(event.target) || isTextEntryElement(document.activeElement)) return;
 
       const text = event.clipboardData?.getData('text/plain')?.trim();
-      if (!text || !looksLikeUrl(text)) return;
+      // A bare `name.tld` in the clipboard is too often not meant as a link.
+      if (!text || !/^https?:\/\//i.test(text) || !looksLikeUrl(text)) return;
 
       event.preventDefault();
       captureLink.mutate(currentTag ? { url: text, tags: [currentTag] } : { url: text });

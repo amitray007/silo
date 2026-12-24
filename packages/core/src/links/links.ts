@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto';
 import {
   db,
+  highlights,
   linkReaderPrefs,
   links,
   linkTags,
@@ -12,7 +12,7 @@ import { and, desc, eq, inArray, type SQL, sql } from 'drizzle-orm';
 import { READER_VERSION } from '../capture.js';
 import type { FeedEntry } from '../feeds/types.js';
 import { parseStoredReaderPrefs, type ReaderPrefs } from '../settings/reader.js';
-import { canonicalize } from './canonicalize.js';
+import { canonicalForms, canonicalize, captureUrl, InvalidUrlError } from './canonicalize.js';
 import { detectSource } from './detect-source.js';
 import { enqueueEnrichment } from './enqueue.js';
 import type { Executor, Link, Tx } from './executor.js';
@@ -22,9 +22,17 @@ import {
   listHighlightsForLinks,
   moveHighlights,
 } from './highlights.js';
+import { httpUrl } from './http-url.js';
 import { assertLibraryWrite } from './library-write.js';
 import { NEEDS_FULL_TEXT, snippetFromText } from './list-snippet.js';
-import { whereFeed, whereLibrary, whereLiveAnywhere, whereTrashedLibrary } from './live.js';
+import {
+  whereCanonicalUrl,
+  whereFeed,
+  whereLibrary,
+  whereLiveAnywhere,
+  whereSavedAs,
+  whereTrashedLibrary,
+} from './live.js';
 import { mergeCaptureFields } from './merge-content.js';
 import {
   decodeListCursor,
@@ -41,7 +49,7 @@ import {
 import { moveReaderPrefs } from './reader-prefs.js';
 import { mergeReadingPosition, type ReadingPosition } from './reading-position.js';
 import { CANDIDATE_PROBE_FLOOR, librarySearchSource } from './search-candidates.js';
-import { runUnionSearch } from './search-query.js';
+import { buildQueryMatch, runUnionSearch } from './search-query.js';
 import type { CaptureSource } from './source.js';
 import type { SourceData } from './source-data.js';
 import { parseFeedMediaSourceData, sourceDataSchema } from './source-data.js';
@@ -121,19 +129,25 @@ export type CreateLinkInput = {
    * (contrast: `origin` is agent-sticky).
    */
   source?: CaptureSource;
+  /** Restored history (import). Applied to a new row only; a dedup merge keeps the row's own. */
+  createdAt?: Date;
+  titleSource?: Link['titleSource'];
+  descriptionSource?: Link['descriptionSource'];
+  enrichFloorStatus?: Link['captureStatus'];
 };
 
 /**
  * Merge policy for `notes` on re-save (documented — plan U4 leaves this to the
  * implementer): APPEND, not replace. A re-save is additive information, not a
  * correction — silently replacing an existing note would destroy what the user
- * wrote. Blank/duplicate notes are skipped; two notes join with a blank line.
+ * wrote. A blank note, or one already there as a whole block, is skipped; two
+ * notes join with a blank line.
  */
 function mergeNotes(existing: string | null, incoming: string | undefined): string | null {
   const trimmedIncoming = incoming?.trim();
   if (!trimmedIncoming) return existing;
-  if (!existing) return trimmedIncoming;
-  if (existing.includes(trimmedIncoming)) return existing;
+  if (!existing?.trim()) return trimmedIncoming;
+  if (`\n\n${existing.trim()}\n\n`.includes(`\n\n${trimmedIncoming}\n\n`)) return existing;
   return `${existing}\n\n${trimmedIncoming}`;
 }
 
@@ -148,16 +162,13 @@ async function attachTags(
   linkId: string,
   tagNames: ReadonlyArray<string>,
 ): Promise<void> {
-  const trimmed = tagNames.map((name) => name.trim()).filter(Boolean);
-  const seenKeys = new Set<string>();
-  const uniqueNames: string[] = [];
-  for (const name of trimmed) {
+  const byKey = new Map<string, string>();
+  for (const name of tagNames.map((tag) => tag.trim()).filter(Boolean)) {
     const key = normalizeTagKey(name);
-    if (seenKeys.has(key)) continue;
-    seenKeys.add(key);
-    uniqueNames.push(name);
+    if (!byKey.has(key)) byKey.set(key, name);
   }
-  for (const name of uniqueNames) {
+  // One order for every writer, so two captures that share new tags cannot deadlock.
+  for (const [, name] of [...byKey].sort(([a], [b]) => (a < b ? -1 : 1))) {
     await addTagWith(exec, linkId, name);
   }
 }
@@ -185,6 +196,16 @@ function mergedOrigin(
  */
 function mergedTitleSource(existing: Link['titleSource'], title: string | undefined) {
   return title !== undefined ? 'user' : existing;
+}
+
+/** An explicit description is the owner's, unless the caller says the page wrote it. */
+function incomingDescriptionSource(input: CreateLinkInput): Link['descriptionSource'] {
+  return input.descriptionSource ?? (input.description !== undefined ? 'user' : 'page');
+}
+
+/** A stored url that no browser can open is replaced by the one being saved again. */
+function mergedUrl(existing: string, incoming: string): string {
+  return httpUrl(existing) ? existing : (captureUrl(incoming) ?? existing);
 }
 
 /**
@@ -251,6 +272,7 @@ async function mergeIntoExisting(
     .update(links)
     .set({
       deletedAt: null,
+      url: mergedUrl(existing.url, input.url),
       ...(requestCapture
         ? { enrichFields: null, enrichRequestSeq: sql`${links.enrichRequestSeq} + 1` }
         : {}),
@@ -260,6 +282,7 @@ async function mergeIntoExisting(
       ...mergeCaptureFields(existing, {
         ...input,
         titleSource: mergedTitleSource(existing.titleSource, input.title),
+        descriptionSource: incomingDescriptionSource(input),
       }),
       addedBy: mergedOrigin(existing.addedBy, input.origin),
       // `source` is DELIBERATELY absent from this SET clause (first-write-
@@ -290,16 +313,27 @@ async function mergeIntoExisting(
  * merges") rather than leaving a hidden stale duplicate and losing the
  * original's notes/tags.
  */
-async function findExistingForDedup(exec: Executor, url: string): Promise<Link | null> {
-  const { canonical, ok } = canonicalize(url);
-  if (!ok) return null;
-  const [row] = await exec
+async function findExistingForDedup(url: string): Promise<Link | null> {
+  const [row] = (await dedupQuery(db, url)) ?? [];
+  return row ?? null;
+}
+
+/** Holds the row until commit, so the merge cannot overwrite a concurrent edit. */
+async function lockExistingForDedup(tx: Tx, url: string): Promise<Link | null> {
+  const [row] = (await dedupQuery(tx, url)?.for('update')) ?? [];
+  return row ?? null;
+}
+
+function dedupQuery(exec: Executor, url: string) {
+  const forms = canonicalForms(url);
+  const [exact] = forms;
+  if (!exact) return null;
+  return exec
     .select()
     .from(links)
-    .where(and(eq(links.canonicalUrl, canonical), sql`${links.feedId} is null`))
-    .orderBy(sql`${links.deletedAt} is null desc`)
+    .where(and(whereSavedAs(url, forms), sql`${links.feedId} is null`))
+    .orderBy(sql`${links.deletedAt} is null desc`, sql`${links.canonicalUrl} = ${exact} desc`)
     .limit(1);
-  return row ?? null;
 }
 
 /**
@@ -319,7 +353,7 @@ async function findExistingForDedup(exec: Executor, url: string): Promise<Link |
  * sole source of truth for what actually got written.
  */
 export async function willDedupCapture(url: string): Promise<boolean> {
-  const existing = await findExistingForDedup(db, url);
+  const existing = await findExistingForDedup(url);
   return existing !== null;
 }
 
@@ -382,10 +416,8 @@ function resolveSource(input: CreateLinkInput): {
 
 /**
  * Create a link, or dedup-merge into an existing one (live or trashed) with the
- * same canonical url. Revives a trashed match. `ok:false` urls never dedup and
- * always insert fresh (their stored `canonical_url` is uniquely suffixed so two
- * intentionally-undeduped rows can't collide on the partial-unique index; the
- * suffix lives only in `canonical_url`, never in the displayed `url`).
+ * same canonical url. Revives a trashed match. The stored `url` is
+ * `captureUrl(input.url)`; input it rejects throws `InvalidUrlError`.
  *
  * Atomic: insert/merge + tag attach run in one transaction, so a failure never
  * leaves a live link with partial tags. The partial-unique index is the
@@ -404,37 +436,39 @@ function resolveSource(input: CreateLinkInput): {
  * queue's `stately` policy) means this never stacks a second job for the same
  * link.
  */
-export async function createLink(input: CreateLinkInput): Promise<Link> {
-  const { canonical, ok } = canonicalize(input.url);
+export async function createLink(request: CreateLinkInput): Promise<Link> {
+  const url = captureUrl(request.url);
+  if (!url) throw new InvalidUrlError();
+  const input = { ...request, url };
+  const { canonical } = canonicalize(url);
   const { sourceKind, sourceData: derivedSourceData } = resolveSource(input);
   const sourceData = input.sourceData
     ? sourceDataSchema.parse(input.sourceData)
     : sourceDataSchema.parse(derivedSourceData);
 
-  const storedCanonicalUrl = ok ? canonical : `${canonical}#unsafe-${randomUUID()}`;
-
   try {
     return await db.transaction(async (tx) => {
-      if (ok) {
-        const existing = await findExistingForDedup(tx, input.url);
-        if (existing) {
-          const merged = await mergeIntoExisting(tx, existing, input, sourceData, sourceKind, true);
-          await enqueueEnrichment(tx, merged.id, {
-            trigger: 'capture',
-            previousStatus: merged.captureStatus,
-          });
-          return merged;
-        }
+      const existing = await lockExistingForDedup(tx, input.url);
+      if (existing) {
+        const merged = await mergeIntoExisting(tx, existing, input, sourceData, sourceKind, true);
+        await enqueueEnrichment(tx, merged.id, {
+          trigger: 'capture',
+          previousStatus: merged.captureStatus,
+        });
+        return merged;
       }
       const [inserted] = await tx
         .insert(links)
         .values({
           url: input.url,
-          canonicalUrl: storedCanonicalUrl,
+          canonicalUrl: canonical,
           title: input.title,
-          // An explicit title (import, agent) is the owner's: enrichment must not replace it.
-          ...(input.title !== undefined ? { titleSource: 'user' as const } : {}),
+          // Unless the caller says otherwise, an explicit title is the owner's: enrichment keeps it.
+          titleSource: input.titleSource ?? (input.title !== undefined ? 'user' : 'page'),
+          createdAt: input.createdAt,
+          enrichFloorStatus: input.enrichFloorStatus,
           description: input.description,
+          descriptionSource: incomingDescriptionSource(input),
           imageUrl: input.imageUrl,
           siteName: input.siteName,
           extractedText: input.extractedText,
@@ -460,13 +494,12 @@ export async function createLink(input: CreateLinkInput): Promise<Link> {
     });
   } catch (error) {
     // TOCTOU: a concurrent writer won the race and took the live canonical slot.
-    // Only ok:true rows can collide (ok:false is uniquely suffixed). Retry once
-    // as a merge into the now-existing row.
-    if (!ok || !isUniqueViolation(error)) {
+    // Retry once as a merge into the now-existing row.
+    if (!isUniqueViolation(error)) {
       throw error;
     }
     return db.transaction(async (tx) => {
-      const existing = await findExistingForDedup(tx, input.url);
+      const existing = await lockExistingForDedup(tx, input.url);
       if (!existing) {
         throw error;
       }
@@ -483,18 +516,20 @@ export async function createLink(input: CreateLinkInput): Promise<Link> {
 /** Look up a LIVE row by canonical url. Honors `ok:false` — an unnormalizable/unsafe
  * url never matches (see `createLink` policy notes). */
 export async function findByCanonicalUrl(url: string): Promise<Link | null> {
-  const { canonical, ok } = canonicalize(url);
-  if (!ok) return null;
+  const forms = canonicalForms(url);
+  const [exact] = forms;
+  if (!exact) return null;
   const [row] = await db
     .select()
     .from(links)
-    .where(whereLibrary(eq(links.canonicalUrl, canonical)))
+    .where(whereLibrary(whereSavedAs(url, forms)))
+    .orderBy(sql`${links.canonicalUrl} = ${exact} desc`)
     .limit(1);
   return row ?? null;
 }
 
 /** Fetch a live library link or feed post without tags; missing or trashed rows return null. */
-async function getRawById(id: string): Promise<Link | null> {
+export async function getRawById(id: string): Promise<Link | null> {
   const [row] = await db
     .select()
     .from(links)
@@ -1173,12 +1208,6 @@ export const tagSearchVector = sql`to_tsvector('english', coalesce((
  * tags join the GIN-indexed `search_vector` path instead — deliberately not
  * built now (adds a write-side trigger to keep in sync, out of scope for this
  * increment).
- *
- * 4th param `opts` (`SearchInternalOptions`, see its doc comment): internal-
- * only, not part of the public API/MCP surface. Currently carries `ftsOnly`,
- * used exclusively by `findRelated` (`related.ts`) to force FTS/tag-vector-
- * only matching for its per-term topical-overlap search. Optional and
- * defaulted, so every existing 3-arg call site is unaffected.
  */
 export type SearchFilter = {
   tag?: string;
@@ -1202,27 +1231,10 @@ export type SearchFilter = {
   sort?: 'relevance' | 'newest' | 'oldest';
 };
 
-/**
- * Internal-only options for `search()` (NOT part of the public API/MCP
- * surface): a 4th, optional parameter so `findRelated` (`related.ts`) can
- * reach `runUnionSearch`'s `ftsOnly` option without a new positional param
- * disturbing any existing caller. `findRelated`'s per-term topical-overlap
- * search must match ONLY via FTS/tag-vector (topical, stopword-aware) — the
- * trigram substring side would otherwise `ILIKE`-match a short/common title
- * term against unrelated rows and flood the overlap aggregation with noise
- * (see `UnionSearchOptions.ftsOnly` in `search-query.ts`). The API/MCP
- * `search` tools call `search(query, filter, page)` and never pass this —
- * `ftsOnly` stays an internal core concern.
- */
-export type SearchInternalOptions = {
-  ftsOnly?: boolean;
-};
-
 export async function search(
   query: string,
   filter: SearchFilter = {},
   page: PageParams = {},
-  opts: SearchInternalOptions = {},
 ): Promise<SearchPage> {
   const tag = filter.tag;
   const sort = filter.sort ?? 'relevance';
@@ -1281,28 +1293,11 @@ export async function search(
     extraConditions,
     sort,
     snippetFor: (tsQuery) => buildSnippetHeadline(tsQuery),
-    ...(opts.ftsOnly !== undefined ? { ftsOnly: opts.ftsOnly } : {}),
   });
 }
 
-/**
- * `countLinks` input: the SAME mechanical filters `list`/`search` accept
- * (`source`/`tags`/`tag`/`since`/`until`), plus an OPTIONAL `query` — when
- * given, counts are scoped to links matching that full-text query (the exact
- * same `search_vector`/`tagSearchVector` OR-match `search()` uses), turning
- * this into the "facets for a search" mode; omitted, it counts across ALL
- * live links matching the mechanical filters alone (facets for `list`). No
- * `status` filter: counts are always over LIVE links, matching `list`'s
- * default live scope.
- */
-export type CountFilter = {
-  query?: string;
-  tag?: string;
-  tags?: string[];
-  source?: string;
-  since?: string;
-  until?: string;
-};
+/** `list`'s filters, plus an optional `query` that scopes counts to what `search` matches. */
+export type CountFilter = ListFilter & { query?: string };
 
 export type LinkCounts = {
   total: number;
@@ -1313,7 +1308,11 @@ export type LinkCounts = {
 /** Cap on `topTags` rows returned by `countLinks` — a facet list, not a full tag browse. */
 const TOP_TAGS_LIMIT = 20;
 
-async function countSource(query: string, tsQuery: SQL, tagKeys: string[], dates: SQL[]) {
+async function countSource(
+  matcher: NonNullable<ReturnType<typeof buildQueryMatch>>,
+  tagKeys: string[],
+  dates: SQL[],
+) {
   // When the date index already narrows the library to a few rows, testing their text is
   // cheaper than probing text candidates across the whole library.
   if (dates.length) {
@@ -1325,16 +1324,17 @@ async function countSource(query: string, tsQuery: SQL, tagKeys: string[], dates
       .offset(CANDIDATE_PROBE_FLOOR);
     if (!more.length) return links;
   }
-  return librarySearchSource(query, tsQuery, undefined, {
+  const { sanitized, fts, substring } = matcher;
+  if (!fts) return links;
+  return librarySearchSource(sanitized, fts.tsQuery, substring?.match, {
     broadProbe: !(await hasSelectiveTagScope(tagKeys)),
   });
 }
 
 /**
  * Mechanical count/facets over live links (agent-navigation slice U1): a
- * total, a per-`source_kind` breakdown, and the top `topTags` tags — the
- * SAME filters `list`/`search` apply (source/tags/since/until, plus an
- * optional full-text `query`), returning aggregate counts instead of rows.
+ * total, a per-`source_kind` breakdown, and the top `topTags` tags — over the
+ * rows `list`'s filters and `search`'s query match.
  * No AI, no ranking decisions.
  *
  * One statement gives both aggregates the same snapshot. With filters, both read the same
@@ -1342,19 +1342,16 @@ async function countSource(query: string, tsQuery: SQL, tagKeys: string[], dates
  * for each aggregate. The bySource counts sum to the total.
  */
 export async function countLinks(filter: CountFilter = {}): Promise<LinkCounts> {
-  const tsQuery = filter.query ? sql`websearch_to_tsquery('english', ${filter.query})` : undefined;
-  const textMatchCondition = tsQuery
-    ? sql`(${links.searchVector} @@ ${tsQuery} OR ${tagSearchVector} @@ ${tsQuery})`
-    : undefined;
+  const matcher = filter.query ? buildQueryMatch(filter.query, tagSearchVector) : undefined;
 
   const tagKeys = requiredTagKeys(filter);
   const dates: SQL[] = [];
   if (filter.since) dates.push(sinceCondition(filter.since));
   if (filter.until) dates.push(untilCondition(filter.until));
-  const source =
-    tsQuery && filter.query ? await countSource(filter.query, tsQuery, tagKeys, dates) : links;
+  const source = matcher ? await countSource(matcher, tagKeys, dates) : links;
   const conditions = [...dates];
-  if (textMatchCondition) conditions.push(textMatchCondition);
+  if (filter.query) conditions.push(matcher?.match ?? sql`false`);
+  if (filter.status) conditions.push(eq(links.captureStatus, filter.status));
   if (filter.source) conditions.push(eq(links.sourceKind, filter.source));
   // A tag can be renamed or reassigned after the plan probe. Read the actual memberships and
   // names in the same statement as the counts.
@@ -1415,13 +1412,20 @@ export type EditLinkInput = {
  */
 export async function editLink(id: string, input: EditLinkInput): Promise<Link | null> {
   await assertLibraryWrite(id);
-  const patch: Partial<Pick<Link, 'title' | 'titleSource' | 'description' | 'notes'>> = {};
+  const patch: Partial<
+    Pick<Link, 'title' | 'titleSource' | 'description' | 'descriptionSource' | 'notes'>
+  > = {};
   if (input.title !== undefined) {
-    patch.title = input.title;
-    // An edited title is the owner's: enrichment (page or AI) never replaces it.
-    patch.titleSource = 'user';
+    const title = input.title.trim() ? input.title : null;
+    patch.title = title;
+    // An edited title is the owner's, so enrichment never replaces it. A blank one is no title.
+    patch.titleSource = title === null ? 'page' : 'user';
   }
-  if (input.description !== undefined) patch.description = input.description;
+  if (input.description !== undefined) {
+    const description = input.description.trim() ? input.description : null;
+    patch.description = description;
+    patch.descriptionSource = description === null ? 'page' : 'user';
+  }
   if (input.notes !== undefined) patch.notes = input.notes;
   if (Object.keys(patch).length === 0) {
     return getRawById(id);
@@ -1504,6 +1508,16 @@ export async function removeTag(linkId: string, tagName: string): Promise<void> 
   await db.delete(linkTags).where(and(eq(linkTags.linkId, linkId), eq(linkTags.tagId, tag.id)));
 }
 
+/** A dead address may only trash a library link that holds nothing to read or keep. */
+function nothingToLose(): SQL {
+  return sql`(${links.feedId} is null
+    and coalesce(${links.extractedText}, '') = ''
+    and coalesce(${links.notes}, '') = ''
+    and ${links.readerSource} is distinct from 'extension'
+    and not exists (select 1 from ${highlights} where ${highlights.linkId} = ${links.id})
+    and not exists (select 1 from ${pageSnapshots} where ${pageSnapshots.linkId} = ${links.id}))`;
+}
+
 /** Soft-delete: move a live link to trash by setting `deleted_at`. */
 export async function softDelete(
   id: string,
@@ -1517,9 +1531,7 @@ export async function softDelete(
     .where(
       and(
         feedId ? whereFeed(feedId, eq(links.id, id)) : whereLibrary(eq(links.id, id)),
-        automatic
-          ? sql`(${links.readerSource} is distinct from 'extension' and not exists (select 1 from ${pageSnapshots} where ${pageSnapshots.linkId} = ${links.id}))`
-          : undefined,
+        automatic ? nothingToLose() : undefined,
       ),
     )
     .returning();
@@ -1574,8 +1586,9 @@ export async function restore(id: string): Promise<RestoreResult> {
         const [liveCollision] = await tx
           .select()
           .from(links)
-          .where(whereLibrary(eq(links.canonicalUrl, trashedRow.canonicalUrl)))
-          .limit(1);
+          .where(whereLibrary(whereCanonicalUrl(trashedRow.canonicalUrl)))
+          .limit(1)
+          .for('update');
         // Collider was trashed by a concurrent op before we looked it up — the
         // slot is now free; fall out to retry the plain restore.
         if (!liveCollision) return null;
@@ -1646,7 +1659,8 @@ export async function createFeedPost(
   executor?: Tx,
 ): Promise<Link | null> {
   const write = async (tx: Tx) => {
-    const { canonical, ok } = canonicalize(input.url);
+    // A publisher id marks the fragment as naming a separate entry of one page.
+    const { canonical, ok } = canonicalize(input.url, { keepFragment: Boolean(input.id) });
     if (!ok) return null;
     const [inserted] = await tx
       .insert(links)
@@ -1656,6 +1670,7 @@ export async function createFeedPost(
         canonicalUrl: canonical,
         title: input.title,
         titleSource: 'page',
+        descriptionSource: 'page',
         publishedAt: input.publishedAt,
         sourceKind: input.media ? 'feed_media' : detectSource(input.url).kind,
         sourceData: input.media ? parseFeedMediaSourceData(input.media) : { kind: 'link' },
@@ -1671,7 +1686,7 @@ export async function createFeedPost(
     const [existing] = await tx
       .select()
       .from(links)
-      .where(whereFeed(input.feedId, eq(links.canonicalUrl, canonical)));
+      .where(whereFeed(input.feedId, whereCanonicalUrl(canonical)));
     return existing ?? null;
   };
   return executor ? write(executor) : db.transaction(write);

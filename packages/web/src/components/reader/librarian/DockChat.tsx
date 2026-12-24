@@ -92,7 +92,12 @@ export function DockChat({
       if (chat.loading || chat.busy || chat.pendingApproval) {
         setInput(request.question);
       } else {
-        void chat.send(request.question, undefined, request.passage);
+        const { question, passage } = request;
+        void chat.send(question, undefined, passage).then((result) => {
+          if (result !== 'not_posted') return;
+          setInput((current) => current || question);
+          setPassage((current) => current ?? passage);
+        });
         setPassage(undefined);
       }
     }

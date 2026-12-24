@@ -17,7 +17,7 @@ const OPTION_CAP = 6;
 
 /**
  * Builds a tags fly-out's option list (plan 011, V3-4) — mirrors v3's
- * `tagOptsFor`: assigned tags sort first (so a link's current tags are always
+ * `tagOptsFor`: an exact match, then assigned tags (so a link's current tags are always
  * visible without scrolling/filtering), then the rest in the order `allTags`
  * already arrives in (the API's `listTagsWithCounts` — most-used first),
  * filtered by the fly-out's own find-tag query (case-insensitive substring),
@@ -36,14 +36,21 @@ export function buildTagOptions(
   // refetched) still needs to show as an active option — appended once.
   const allNames = [...names, ...assignedTags.filter((t) => !names.includes(t))];
 
-  const sorted = [
-    ...allNames.filter((n) => assignedSet.has(n)),
-    ...allNames.filter((n) => !assignedSet.has(n)),
-  ].filter((n) => !q || n.toLowerCase().includes(q));
+  // An exact match leads, so the cap cannot hide it.
+  const rank = (n: string) => (n.toLowerCase() === q ? 0 : assignedSet.has(n) ? 1 : 2);
+  const sorted = allNames
+    .filter((n) => !q || n.toLowerCase().includes(q))
+    .sort((a, b) => rank(a) - rank(b));
 
   const capped = sorted.slice(0, OPTION_CAP);
   return {
     opts: capped.map((name) => ({ name, active: assignedSet.has(name) })),
     hidden: sorted.length - capped.length,
   };
+}
+
+/** The row Enter picks before any arrow key: the exact match, else "create" (the row after the options), else the first unassigned tag (-1 when there is none). */
+export function defaultTagChoice(opts: TagOption[], name: string, canCreate: boolean): number {
+  if (canCreate) return opts.length;
+  return name ? 0 : opts.findIndex((opt) => !opt.active);
 }

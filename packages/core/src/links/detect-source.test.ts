@@ -145,6 +145,27 @@ describe('detectSource', () => {
       });
     });
 
+    it.each([
+      'https://www.youtube.com/shorts/dQw4w9WgXcQ',
+      'https://youtube.com/shorts/dQw4w9WgXcQ?si=abc',
+      'https://m.youtube.com/live/dQw4w9WgXcQ/',
+      'https://www.youtube.com/embed/dQw4w9WgXcQ',
+      'https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123',
+    ])('detects %s', (url) => {
+      expect(detectSource(url)).toEqual({ kind: 'youtube', videoId: 'dQw4w9WgXcQ' });
+    });
+
+    it.each([
+      'https://www.youtube.com/shorts',
+      'https://www.youtube.com/shorts/short',
+      'https://www.youtube.com/embed/videoseries?list=PL123',
+      'https://www.youtube.com/embed/live_stream?channel=UC123',
+      'https://www.youtube.com/live/dQw4w9WgXcQ/chat',
+      'https://music.youtube.com/playlist?list=PL123',
+    ])('does not match %s', (url) => {
+      expect(detectSource(url)).toEqual({ kind: 'link' });
+    });
+
     it('does not match the youtube homepage', () => {
       expect(detectSource('https://www.youtube.com/')).toEqual({ kind: 'link' });
     });

@@ -1,5 +1,5 @@
 import type { CreateLinkInput } from '@silo/core';
-import { canonicalize, createLink, getById, loadUrlCleaner, willDedupCapture } from '@silo/core';
+import { captureUrl, createLink, getById, loadUrlCleaner, willDedupCapture } from '@silo/core';
 import type { Context } from 'hono';
 import { z } from 'zod';
 import { toLinkDetailJson } from '../link-json.js';
@@ -67,8 +67,7 @@ export async function performCapture(
   input: CreateLinkInput,
   errorMessage: string,
 ): Promise<Response> {
-  const canon = canonicalize(input.url);
-  if (!canon.ok) {
+  if (!captureUrl(input.url)) {
     return c.json(
       { error: 'invalid_url', message: 'Not a valid http(s) URL; nothing was saved.' },
       400,

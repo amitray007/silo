@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -401,12 +401,23 @@ describe('AppFrame', () => {
       expect(dialogs[0]?.getAttribute('aria-label')).toMatch(/edit/i);
     });
 
-    it('allows search from the Settings modal', () => {
+    it('⌘K still opens search beside an open reader dock sheet', () => {
+      mockAppFrameFetch();
+      const { container } = renderAppFrame();
+      const sheet = document.createElement('div');
+      sheet.className = 'silo-type-sheet';
+      sheet.setAttribute('role', 'dialog');
+      container.append(sheet);
+      pressCmdK();
+      expect(screen.getByRole('dialog', { name: 'Command palette' })).toBeDefined();
+    });
+
+    it('⌘K does nothing while the Settings modal is open', () => {
       mockAppFrameFetch();
       renderAppFrame();
       fireEvent.click(screen.getByRole('link', { name: /settings/i }));
       pressCmdK();
-      expect(screen.getByRole('dialog', { name: 'Command palette' })).toBeDefined();
+      expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
       expect(screen.getByRole('dialog', { name: 'Settings' })).toBeDefined();
     });
 
@@ -426,5 +437,47 @@ describe('AppFrame', () => {
     expect(screen.getByText('menu: row-1')).toBeDefined();
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.getByText('menu: none')).toBeDefined();
+  });
+});
+
+describe('AppFrame notices', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const paste = (text: string) =>
+    fireEvent.paste(document.body, { clipboardData: { getData: () => text } });
+
+  it('names the host when a page-wide paste fails', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) =>
+        init?.method === 'POST'
+          ? jsonResponse({ error: 'internal_error', message: 'boom' }, 500)
+          : jsonResponse({ live: 0, trash: 0, purgeWindowDays: 30 }),
+      ),
+    );
+    renderAppFrame();
+
+    paste('https://example.com/article');
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain("Couldn't save example.com");
+  });
+
+  it('says a paste made offline is waiting, until it is sent', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      jsonResponse({ live: 0, trash: 0, purgeWindowDays: 30 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    renderAppFrame();
+    onlineManager.setOnline(false);
+    try {
+      paste('https://example.com/article');
+      await screen.findByText('Waiting for connection');
+    } finally {
+      onlineManager.setOnline(true);
+    }
+    await waitFor(() => expect(screen.queryByText('Waiting for connection')).toBeNull());
   });
 });

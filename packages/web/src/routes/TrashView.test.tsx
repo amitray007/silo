@@ -43,6 +43,35 @@ describe('TrashView', () => {
     vi.restoreAllMocks();
   });
 
+  it('loads the next page and drops a deleted row from a later page', async () => {
+    const first = trashLink({ id: '1', title: 'First page row' });
+    const second = trashLink({ id: '2', title: 'Second page row' });
+    const fetchImpl = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/trash') {
+        return Promise.resolve(jsonResponse({ links: [first], nextCursor: 'next' }));
+      }
+      if (url === '/api/trash?cursor=next') {
+        return Promise.resolve(jsonResponse({ links: [second] }));
+      }
+      return Promise.resolve(jsonResponse({ live: 0, trash: 2, purgeWindowDays: 30 }));
+    }) as unknown as typeof fetch;
+
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    renderTrashView(fetchImpl);
+    fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+
+    await screen.findByText('Second page row');
+    expect(screen.getByText('First page row')).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+  });
+
   it('shows the empty state when the trash is empty', async () => {
     const fetchImpl = vi.fn().mockImplementation((input: RequestInfo | URL) => {
       const url = String(input);

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { HIGHLIGHT_OFFSET_MAX, type HighlightColor, restoreHighlights } from './highlights.js';
 import { type CreateLinkInput, createLink, willDedupCapture } from './links.js';
 import { restoreReadingPosition } from './reading-position.js';
+import { CAPTURE_SOURCES } from './source.js';
 import type { SourceData } from './source-data.js';
 
 /** One link from the envelope that failed to import, with why. */
@@ -42,9 +43,10 @@ export class InvalidImportError extends Error {
 /**
  * Per-link shape, mirroring `export.ts`'s `toExportedLink` output (the
  * exported object is exactly what import must accept). `id`/`createdAt`/
- * `updatedAt`/`captureStatus` are present on an exported link but IGNORED
- * here — import always mints a fresh row via `createLink`, which owns id
- * assignment and dedup (see the design spec's "id handling"). `sourceData`'s
+ * `updatedAt` are present on an exported link but IGNORED here — `createLink`
+ * owns id assignment and dedup (see the design spec's "id handling").
+ * `createdAt`, `titleSource`, `descriptionSource`, `captureStatus` and `source`
+ * restore onto new rows; a bad value drops the field, never the link. `sourceData`'s
  * INNER shape is deliberately not validated here (`z.record(z.unknown())`) —
  * `createLink` re-validates it against the strict `sourceDataSchema` union,
  * and a bad payload throws there, which the per-link try/catch below turns
@@ -62,6 +64,11 @@ const linkSchema = z.object({
   sourceData: z.record(z.string(), z.unknown()).nullable().optional(),
   tags: z.array(z.string()).optional(),
   addedBy: z.enum(['user', 'agent']).optional(),
+  source: z.enum(CAPTURE_SOURCES).optional().catch(undefined),
+  createdAt: z.iso.datetime({ offset: true }).optional().catch(undefined),
+  titleSource: z.enum(['page', 'user', 'ai']).optional().catch(undefined),
+  descriptionSource: z.enum(['page', 'user']).optional().catch(undefined),
+  captureStatus: z.literal('full').optional().catch(undefined),
   // Parsed apart from the link (see `readingPositionSchema`): a bad position
   // drops the position, never the link.
   readingPosition: z.unknown().optional(),
@@ -162,7 +169,10 @@ function toCreateLinkInput(link: ImportLink): CreateLinkInput {
     }
   }
 
-  if (link.sourceData !== undefined && link.sourceData !== null) {
+  // A `link` payload beside a richer `sourceKind` is the not-yet-enriched floor; passing it on
+  // would make `createLink` downgrade the kind.
+  const isUnenriched = link.sourceData?.kind === 'link' && link.sourceKind !== 'link';
+  if (link.sourceData !== undefined && link.sourceData !== null && !isUnenriched) {
     // Cast through the strict `SourceData` union (not `CreateLinkInput['sourceData']`,
     // which is `SourceData | undefined` and trips `exactOptionalPropertyTypes`
     // on assignment to this narrowed, definitely-not-undefined field): this
@@ -174,7 +184,20 @@ function toCreateLinkInput(link: ImportLink): CreateLinkInput {
   }
   if (link.tags !== undefined) input.tags = link.tags;
   if (link.addedBy !== undefined) input.origin = link.addedBy;
+  restoreHistory(input, link);
   return input;
+}
+
+/** Carry over when and how the link was first saved. A future date is left to default to now. */
+function restoreHistory(input: CreateLinkInput, link: ImportLink): void {
+  if (link.source !== undefined) input.source = link.source;
+  if (link.titleSource !== undefined) input.titleSource = link.titleSource;
+  // An export without the field cannot say who wrote the text, so enrichment may refresh it.
+  input.descriptionSource = link.descriptionSource ?? 'page';
+  const createdAt = link.createdAt === undefined ? undefined : new Date(link.createdAt);
+  if (createdAt && createdAt.getTime() <= Date.now()) input.createdAt = createdAt;
+  // The floor keeps the first enrichment run from downgrading restored full text.
+  if (link.captureStatus === 'full' && link.extractedText) input.enrichFloorStatus = 'full';
 }
 
 /**

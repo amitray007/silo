@@ -250,7 +250,10 @@ describe('LibraryView (real useInfiniteLinks, mocked fetch only)', () => {
     renderLibraryView();
 
     await waitFor(() => expect(screen.getByText('Page one')).toBeDefined());
-    expect(fetch).toHaveBeenCalledWith('/api/links', { credentials: 'include' });
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/links',
+      expect.objectContaining({ credentials: 'include' }),
+    );
     // hasNextPage is true (page1.nextCursor set): the real guard enables the observer.
     expect(FakeIntersectionObserver.instances).toHaveLength(1);
 
@@ -258,7 +261,10 @@ describe('LibraryView (real useInfiniteLinks, mocked fetch only)', () => {
     button.click();
 
     await waitFor(() => expect(screen.getByText('Page two')).toBeDefined());
-    expect(fetch).toHaveBeenCalledWith('/api/links?cursor=c1', { credentials: 'include' });
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/links?cursor=c1',
+      expect.objectContaining({ credentials: 'include' }),
+    );
     // page2 has no nextCursor: hasNextPage flips false, the button disappears,
     // and the (re-created) observer for the exhausted state never fires again.
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull());
@@ -326,5 +332,43 @@ describe('LibraryView header (no paste box)', () => {
 
     // The title still renders (header didn't lose its heading).
     expect(screen.getByRole('heading', { name: 'Library' })).toBeDefined();
+  });
+});
+
+describe('a failed refresh', () => {
+  beforeEach(() => {
+    FakeIntersectionObserver.instances = [];
+    vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({})));
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps the loaded rows, offers Retry, and stops prefetching', () => {
+    const refetch = vi.fn();
+    const fetchNextPage = vi.fn().mockResolvedValue({ data: undefined });
+    mockUseInfiniteLinks({
+      data: {
+        pages: [{ links: [link({ id: '1', title: 'Kept row' })], nextCursor: 'next' }],
+        pageParams: [undefined],
+      },
+      isError: true,
+      error: new ApiError(0, 'network_error', 'offline'),
+      hasNextPage: true,
+      fetchNextPage,
+      refetch,
+    });
+
+    renderLibraryView();
+
+    expect(screen.getByText('Kept row')).toBeTruthy();
+    expect(screen.getByText("Couldn't refresh")).toBeTruthy();
+    for (const observer of FakeIntersectionObserver.instances) observer.fire(true);
+    expect(fetchNextPage).not.toHaveBeenCalled();
+    screen.getByRole('button', { name: 'Retry' }).click();
+    expect(refetch).toHaveBeenCalled();
   });
 });

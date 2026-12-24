@@ -5,12 +5,15 @@ import { ContentHeader } from '../components';
 import { CenteredPanel } from '../components/CenteredPanel';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { DeleteForeverDialog } from '../components/DeleteForeverDialog';
+import { InlineRetry } from '../components/InlineRetry';
 import { TrashIcon } from '../components/NavIcons';
 import { ReaderLayout } from '../components/reader/ReaderLayout';
 import { StickerSlot } from '../components/stickers/StickerSlot';
 import { TrashDayGroup } from '../components/TrashDayGroup';
 import { bucketTrashByDay } from '../lib/buckets';
+import { LoadMore } from './shared/ListBodies';
 import { LoadingState } from './shared/ListStates';
+import { useFetchMoreLinks } from './shared/useListView';
 
 function TrashEmptyNowButton() {
   const emptyTrash = useEmptyTrash();
@@ -153,11 +156,13 @@ function TrashBody({
 /** Trash keeps its list, per-link actions, and purge policy beside the shared reader. */
 export function TrashView() {
   const { data: counts } = useCounts();
-  const { data, isLoading, isError } = useTrashList();
+  const { data, isLoading, isError, hasNextPage, isFetchingNextPage, fetchNextPage, refetch } =
+    useTrashList();
+  const fetchMore = useFetchMoreLinks(fetchNextPage);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const remove = useDeleteNow();
 
-  const links = data?.links ?? [];
+  const links = data?.pages.flatMap((page) => page.links) ?? [];
   const purgeWindowDays = counts?.purgeWindowDays ?? 30;
   return (
     <ReaderLayout
@@ -166,18 +171,27 @@ export function TrashView() {
       title="Trash"
       trashed
       purgeWindowDays={purgeWindowDays}
+      hasNextPage={hasNextPage}
+      fetchNextPage={fetchMore}
     >
       <ContentHeader collection title="Trash" count={counts?.trash}>
         {links.length > 0 && <TrashEmptyNowButton />}
       </ContentHeader>
       <div className="silo-content-body">
         <div className="silo-content-col silo-route-fade">
+          {isError && data && <InlineRetry message="Couldn't refresh" onRetry={() => refetch()} />}
           <TrashBody
             loading={isLoading}
-            isError={isError}
+            isError={isError && !data}
             shownLinks={links}
             purgeWindowDays={purgeWindowDays}
             onDelete={setDeleteId}
+          />
+          <LoadMore
+            hasNextPage={hasNextPage}
+            isFetchingNextPage={isFetchingNextPage}
+            isError={isError}
+            fetchNextPage={fetchMore}
           />
         </div>
       </div>

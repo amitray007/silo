@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useAddTag, useCreateTag, useRemoveTag, useTags } from '../api/hooks';
 import type { LinkJson } from '../api/types';
 import { layoutMedia, useMediaQuery } from '../lib/breakpoints';
-import { buildTagOptions } from '../lib/tagOptions';
+import { buildTagOptions, defaultTagChoice } from '../lib/tagOptions';
 import { MenuSurface } from './MenuSurface';
 
 /** Live tag membership, shared by strip, submenu, and edit tokens. */
@@ -175,12 +175,25 @@ export function TagTokenField({
   onOpenChange: (open: boolean) => void;
 }) {
   const [query, setQuery] = useState('');
-  const [selected, setSelected] = useState(0);
+  // Null until an arrow key moves off the default choice.
+  const [moved, setMoved] = useState<number | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const id = useId();
   const { opts, canCreate, name } = useTagOptions(membership.tags, query);
+  const count = opts.length + Number(canCreate);
+  const selected = Math.min(moved ?? defaultTagChoice(opts, name, canCreate), count - 1);
   const changeOpen = (value: boolean) => {
     onOpenChange(value);
+  };
+  const moveSelection = (step: number) =>
+    setMoved(count ? (selected + step + count) % count : null);
+  // Enter only adds; an assigned or absent choice leaves the tags as they are.
+  const chooseSelected = () => {
+    const choice = opts[selected];
+    if (selected >= 0 && !choice?.active)
+      void membership.toggle(choice?.name ?? name, false, !choice);
+    setQuery('');
+    setMoved(null);
   };
   return (
     <fieldset
@@ -213,37 +226,27 @@ export function TagTokenField({
           aria-label="Tags"
           aria-expanded={open}
           aria-controls={id}
-          aria-activedescendant={
-            open && (opts.length || canCreate)
-              ? `${id}-${Math.min(selected, opts.length - (canCreate ? 0 : 1))}`
-              : undefined
-          }
+          aria-activedescendant={open && selected >= 0 ? `${id}-${selected}` : undefined}
           aria-autocomplete="list"
           placeholder="Add tag"
           value={query}
           onFocus={() => changeOpen(true)}
           onChange={(event) => {
             setQuery(event.target.value);
-            setSelected(0);
+            setMoved(null);
             changeOpen(true);
           }}
           onKeyDown={(event) => {
-            const count = opts.length + Number(canCreate);
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
               event.preventDefault();
               changeOpen(true);
-              setSelected((current) =>
-                count ? (current + (event.key === 'ArrowDown' ? 1 : -1) + count) % count : 0,
-              );
+              moveSelection(event.key === 'ArrowDown' ? 1 : -1);
             }
             if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey && open && count) {
               event.preventDefault();
-              const choice = opts[selected];
-              void membership.toggle(choice?.name ?? name, choice?.active ?? false, !choice);
-              setQuery('');
-              setSelected(0);
+              chooseSelected();
             }
-            if (event.key === 'Backspace' && !query && membership.tags.length)
+            if (event.key === 'Backspace' && !event.repeat && !query && membership.tags.length)
               void membership.toggle(membership.tags.at(-1) as string, true);
             if (event.key === 'Escape') {
               event.preventDefault();
@@ -262,7 +265,7 @@ export function TagTokenField({
             listId={id}
             onChosen={() => {
               setQuery('');
-              setSelected(0);
+              setMoved(null);
               input.current?.focus();
             }}
           />

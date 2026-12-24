@@ -24,11 +24,13 @@ import { layoutMedia, useMediaQuery } from '../lib/breakpoints';
 import { useOverlayHistory } from '../lib/overlayHistory';
 import { isPaletteSurfaceOn } from '../lib/paletteSurface';
 import { isHoverCapable } from '../lib/pointer';
-import { deriveDomain, deriveTitleFromUrl } from '../lib/url';
+import { deriveDomain, displayTitle } from '../lib/url';
 import type { useCommandPalette } from '../lib/useCommandPalette';
+import { useEscapeLayer } from '../lib/useEscapeLayer';
 import { type PaletteScope, usePaletteScope } from '../lib/usePaletteScope';
 import { Chip } from './Chip';
 import { useHoverPreview } from './HoverPreviewContext';
+import { InlineRetry } from './InlineRetry';
 import { trapDialogTab } from './ModalShell';
 import { SearchSpinner } from './SearchSpinner';
 import { StickerSlot } from './stickers/StickerSlot';
@@ -131,7 +133,7 @@ function PaletteFeedBadge({ feed }: { feed: FeedJson }) {
 /** A single link result row (favicon + title + domain), scaled down from `LinkRow`'s look for the palette's tighter list. `Command.Item`'s own `onSelect` handles both click and Enter-while-active — no separate keydown handler needed. Renders trash-scope rows identically to library/tag ones (see `PaletteLinkResult`'s doc comment). Hover preview + inline source-line mirror the library row (`LinkRow`), gated per plugin by the palette `palette` flag; a generic link always gets its hover card. */
 function PaletteLinkRow({ link, feed }: { link: PaletteLinkResult; feed?: FeedJson | undefined }) {
   const domain = deriveDomain(link.url);
-  const title = link.title ?? deriveTitleFromUrl(link.url);
+  const title = displayTitle(link);
   const rowRef = useRef<HTMLSpanElement>(null);
   const { data: settings } = useSettings();
   const { scheduleShow, scheduleHide, dismiss } = useHoverPreview();
@@ -281,6 +283,45 @@ function PaletteTagRow({ tag }: { tag: TagCount }) {
   );
 }
 
+/** The next page of the list on screen, when the server has one. */
+type PaletteMore = { count: number; fetchNextPage: () => void };
+
+function paletteMore(
+  query:
+    | {
+        hasNextPage: boolean;
+        fetchNextPage: (options: { cancelRefetch: boolean }) => unknown;
+      }
+    | undefined,
+  count: number,
+): PaletteMore | undefined {
+  if (!query?.hasNextPage) return undefined;
+  return { count, fetchNextPage: () => query.fetchNextPage({ cancelRefetch: false }) };
+}
+
+/** Picks the paged query behind the current library, tag, or Trash list. */
+function libraryMore(args: {
+  showTagSuggestions: boolean;
+  isFullyEmpty: boolean;
+  isTrashScope: boolean;
+  hasText: boolean;
+  queries: [
+    ReturnType<typeof useSearchLinks>,
+    ReturnType<typeof useLinksByTag>,
+    ReturnType<typeof useSearchTrash>,
+  ];
+  count: number;
+}): PaletteMore | undefined {
+  if (args.showTagSuggestions || args.isFullyEmpty) return undefined;
+  const [search, tagOnly, trash] = args.queries;
+  if (args.isTrashScope) return paletteMore(trash, args.count);
+  return paletteMore(args.hasText ? search : tagOnly, args.count);
+}
+
+function searchHits<T>(data: { pages: { results: T[] }[] } | undefined): T[] | undefined {
+  return data?.pages.flatMap((page) => page.results);
+}
+
 type CommandPaletteResult =
   | { kind: 'link'; link: PaletteLinkResult }
   | { kind: 'tag'; tag: TagCount }
@@ -295,23 +336,30 @@ function useMatchingFeeds(enabled: boolean, query: string): CommandPaletteResult
     .map((feed) => ({ kind: 'feed', feed }));
 }
 
+/** A retry for whichever of the palette's searches has failed. */
+function retryOf(...searches: ({ isError: boolean; refetch: () => unknown } | undefined)[]) {
+  const failed = searches.find((search) => search?.isError);
+  return failed ? () => void failed.refetch() : undefined;
+}
+
 function useFeedPaletteResults(scope: PaletteScope, query: string) {
   const id = scope.kind === 'feed' ? scope.feedId : '';
   const search = useSearchFeedPosts(id, query);
   const recent = useFeedPosts(id, !query.trim());
   const hasText = Boolean(query.trim());
-  const links = hasText
-    ? search.data?.results
-    : recent.data?.pages[0]?.links?.slice(0, RECENT_DEFAULT_COUNT);
+  const hits = searchHits(search.data);
+  const links = hasText ? hits : recent.data?.pages[0]?.links?.slice(0, RECENT_DEFAULT_COUNT);
   const results = useStableResults(
     (links ?? []).map((link) => ({ kind: 'link', link })),
     hasText ? search.isPending : recent.isPending,
   );
   return {
     results,
+    more: paletteMore(hasText ? search : undefined, hits?.length ?? 0),
     showTagSuggestions: false,
     isFullyEmpty: !hasText,
     isSearching: hasText && search.isPending && search.isFetching,
+    retrySearch: retryOf(hasText ? search : undefined),
   };
 }
 
@@ -377,9 +425,11 @@ function useLibraryPaletteResults(
   scope: PaletteScope,
 ): {
   results: CommandPaletteResult[];
+  more: PaletteMore | undefined;
   showTagSuggestions: boolean;
   isFullyEmpty: boolean;
   isSearching: boolean;
+  retrySearch: (() => void) | undefined;
 } {
   const hasLibraryScope = ['library', 'tag'].includes(scope.kind);
   const { data: tagsData } = useTags();
@@ -434,7 +484,16 @@ function useLibraryPaletteResults(
   const activeSearch = isTrashScope ? trashSearchQuery : searchQuery;
   const isSearching =
     hasText && !showTagSuggestions && activeSearch.isPending && activeSearch.isFetching;
-  return { results, showTagSuggestions, isFullyEmpty, isSearching };
+  const more = libraryMore({
+    showTagSuggestions,
+    isFullyEmpty,
+    isTrashScope,
+    hasText,
+    queries: [searchQuery, tagOnlyQuery, trashSearchQuery],
+    count: linkResults.length,
+  });
+  const retrySearch = retryOf(searchQuery, tagOnlyQuery, trashSearchQuery);
+  return { results, more, showTagSuggestions, isFullyEmpty, isSearching, retrySearch };
 }
 
 /**
@@ -537,8 +596,8 @@ function selectScopedResults(args: {
     return {
       linkResults: selectTrashResults({
         hasText: args.trash.hasText,
-        searchResults: args.trash.searchQuery.data?.results,
-        recentResults: args.trash.recentQuery.data?.links?.slice(0, RECENT_DEFAULT_COUNT),
+        searchResults: searchHits(args.trash.searchQuery.data),
+        recentResults: args.trash.recentQuery.data?.pages[0]?.links.slice(0, RECENT_DEFAULT_COUNT),
       }),
       isSettling: selectIsSettling({
         showTagSuggestions: false,
@@ -557,8 +616,8 @@ function selectScopedResults(args: {
       hasText: args.library.hasText,
       hasSettledTag: args.library.hasSettledTag,
       isFullyEmpty: args.isFullyEmpty,
-      searchResults: args.library.searchQuery.data?.results,
-      tagResults: args.library.tagOnlyQuery.data?.links,
+      searchResults: searchHits(args.library.searchQuery.data),
+      tagResults: args.library.tagOnlyQuery.data?.pages.flatMap((page) => page.links),
       recentResults: args.library.recentQuery.data?.links?.slice(0, RECENT_DEFAULT_COUNT),
     }),
     isSettling: selectIsSettling({
@@ -631,8 +690,7 @@ function selectIsSettling(args: {
  * `open` to `false`, which unmounts this component's return value — exactly
  * like before. The panel below reimplements only the pieces `ModalShell`
  * provided that a top-anchored dialog still needs: the scrim, `role="dialog"`
- * + `aria-modal`, a capture-phase Escape listener 1-to-1 with `ModalShell`'s
- * own, and click-outside-to-close. The input, cancel button, and filter
+ * + `aria-modal`, the shared Escape layer, and click-outside-to-close. The input, cancel button, and filter
  * button share ModalShell's Tab-cycling helper.
  *
  * Thin `open`-gated wrapper (perf fix, dedupe-api-calls slice unit 1): this
@@ -645,11 +703,7 @@ function selectIsSettling(args: {
  * `CommandPaletteInner`, which this wrapper mounts ONLY when `open` — closed,
  * nothing below this line ever renders, so none of those queries subscribe
  * (no phantom `/api/links` poll on `/trash`, no phantom `/api/trash` on `/`
- * or `/tags/*`). The capture-phase Escape listener stays HERE rather than
- * moving into the inner: it needs to be armed the instant `open` flips true
- * (same render that mounts the inner), and its own `if (!open) return`
- * guard already makes it a no-op while closed, so keeping it in the wrapper
- * is behavior-identical to before the split.
+ * or `/tags/*`).
  */
 export function CommandPalette({ palette }: { palette: ReturnType<typeof useCommandPalette> }) {
   const { open, closePalette } = palette;
@@ -666,23 +720,7 @@ export function CommandPalette({ palette }: { palette: ReturnType<typeof useComm
     if (open) dismissAll();
   }, [open, dismissAll]);
 
-  // Mirrors `ModalShell`'s own capture-phase Escape listener 1-to-1 (see that
-  // component's doc comment for why capture-phase: it must win over
-  // `AppFrame`'s bubble-phase `RowMenuLayer` listener and any other, since
-  // this is always the topmost overlay while open). Not reusing `ModalShell`
-  // itself here — see the component doc comment above for why the shell had
-  // to be reimplemented rather than shared for this layout.
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        closePalette();
-      }
-    };
-    document.addEventListener('keydown', onKeyDown, true);
-    return () => document.removeEventListener('keydown', onKeyDown, true);
-  }, [open, closePalette]);
+  useEscapeLayer(open, closePalette);
 
   if (!open) return null;
 
@@ -774,6 +812,27 @@ function usePaletteKeyboardHover(
   return [activeValue, setActiveValue];
 }
 
+/** Selects the first row of the page "Show more" asked for, so the selection stays in place. */
+function useShowMore(
+  results: readonly CommandPaletteResult[],
+  query: string,
+  select: (value: string) => void,
+) {
+  const pending = useRef<{ query: string; index: number } | undefined>(undefined);
+  useEffect(() => {
+    const asked = pending.current;
+    const next = asked?.query === query ? results[asked.index] : undefined;
+    if (!next) return;
+    pending.current = undefined;
+    // cmdk selects the first row when the "Show more" row unmounts; select after that.
+    requestAnimationFrame(() => select(resultValue(next)));
+  }, [results, query, select]);
+  return (more: PaletteMore) => {
+    pending.current = { query, index: results.length };
+    more.fetchNextPage();
+  };
+}
+
 function PaletteResultRow({
   result,
   feed,
@@ -814,12 +873,8 @@ function CommandPaletteInner({ palette }: { palette: ReturnType<typeof useComman
   const scope = usePaletteScope();
   const navigate = useNavigate();
   const feed = useFeed(scope.kind === 'feed' ? scope.feedId : '');
-  const { results, showTagSuggestions, isFullyEmpty, isSearching } = usePaletteResults(
-    parsed,
-    parsedDebounced,
-    scope,
-    palette.debouncedQ,
-  );
+  const { results, more, showTagSuggestions, isFullyEmpty, isSearching, retrySearch } =
+    usePaletteResults(parsed, parsedDebounced, scope, palette.debouncedQ);
   const panelRef = useRef<HTMLDivElement>(null);
   const phone = useMediaQuery(layoutMedia.phone);
   useOverlayHistory(phone, closePalette);
@@ -831,6 +886,8 @@ function CommandPaletteInner({ palette }: { palette: ReturnType<typeof useComman
     settings?.plugins,
     settings?.hoverPreview === true,
   );
+
+  const showMore = useShowMore(results, palette.debouncedQ, setActiveValue);
 
   // Type-to-refocus (user-requested): "if I'm between navigation and start
   // typing, focus returns to the input — except for the up/down arrows." In
@@ -899,7 +956,7 @@ function CommandPaletteInner({ palette }: { palette: ReturnType<typeof useComman
   };
 
   return (
-    // biome-ignore lint/a11y/useKeyWithClickEvents: scrim dismiss is pointer-only convenience — Escape (the capture-phase document listener above) is the keyboard-equivalent close path, matching ModalShell's own scrim.
+    // biome-ignore lint/a11y/useKeyWithClickEvents: scrim dismiss is pointer-only convenience — Escape (`useEscapeLayer` above) is the keyboard-equivalent close path, matching ModalShell's own scrim.
     // biome-ignore lint/a11y/noStaticElementInteractions: same — a non-interactive click guard, not a control.
     <div onClick={closePalette} className="silo-modal-layer silo-palette-layer">
       {/* The panel's `onClick` is a stopPropagation guard (keeps the scrim's
@@ -965,24 +1022,28 @@ function CommandPaletteInner({ palette }: { palette: ReturnType<typeof useComman
             </button>
           </div>
 
+          {retrySearch && <InlineRetry message="Search failed" onRetry={retrySearch} />}
+
           <Command.List label={showTagSuggestions ? 'Matching tags' : 'Matching links'}>
-            <Command.Empty>
-              <div
-                style={{
-                  padding: 'var(--s6) var(--s4)',
-                  textAlign: 'center',
-                  fontSize: 'var(--text-base)',
-                  color: 'var(--fnt)',
-                }}
-              >
-                {!isFullyEmpty && !showTagSuggestions && (
-                  <div style={{ display: 'flex', justifyContent: 'center' }}>
-                    <StickerSlot name="search" size={72} />
-                  </div>
-                )}
-                {paletteEmptyText(scope, isFullyEmpty, showTagSuggestions)}
-              </div>
-            </Command.Empty>
+            {!retrySearch && (
+              <Command.Empty>
+                <div
+                  style={{
+                    padding: 'var(--s6) var(--s4)',
+                    textAlign: 'center',
+                    fontSize: 'var(--text-base)',
+                    color: 'var(--fnt)',
+                  }}
+                >
+                  {!isFullyEmpty && !showTagSuggestions && (
+                    <div style={{ display: 'flex', justifyContent: 'center' }}>
+                      <StickerSlot name="search" size={72} />
+                    </div>
+                  )}
+                  {paletteEmptyText(scope, isFullyEmpty, showTagSuggestions)}
+                </div>
+              </Command.Empty>
+            )}
 
             {results.length > 0 && (
               <div className="silo-palette-group">
@@ -999,6 +1060,18 @@ function CommandPaletteInner({ palette }: { palette: ReturnType<typeof useComman
                 <PaletteResultRow result={result} feed={feed.data?.feed} />
               </Command.Item>
             ))}
+            {more && (
+              <Command.Item
+                value="more"
+                onSelect={() => showMore(more)}
+                className="silo-palette-row"
+              >
+                <div className="silo-palette-more">
+                  <span>Showing the first {more.count}</span>
+                  <span>Show more</span>
+                </div>
+              </Command.Item>
+            )}
           </Command.List>
 
           <div className="silo-palette-footer">

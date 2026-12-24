@@ -79,7 +79,7 @@ describeIfPg('targeted enrichment requests (integration)', () => {
       enrichFields: null,
       enrichFloorStatus: 'partial',
       enrichRequestSeq: 2,
-      enrichAttempts: 0,
+      enrichAttempts: 2,
     });
   });
 

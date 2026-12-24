@@ -17,7 +17,7 @@ import { useHasLibrarianChat } from '../../../api/librarian';
 import type { LinkJson } from '../../../api/types';
 import { layoutMedia, useMediaQuery } from '../../../lib/breakpoints';
 import { isFeedPost } from '../../../lib/isFeedPost';
-import { deriveTitleFromUrl } from '../../../lib/url';
+import { displayTitle } from '../../../lib/url';
 import { clearArticleSelection, useDockHistory } from '../../../lib/useDockHistory';
 import { useReaderPrefs } from '../../../lib/useReaderPrefs';
 import { MenuPresence } from '../../MenuPresence';
@@ -524,7 +524,7 @@ function DockSurface({
         chatOpen={chatOpen}
         api={highlights}
         lane={lane}
-        title={link.title ?? deriveTitleFromUrl(link.url)}
+        title={displayTitle(link)}
         container={host}
         listen={listen}
       />

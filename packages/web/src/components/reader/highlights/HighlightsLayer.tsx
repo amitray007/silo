@@ -95,6 +95,11 @@ export function HighlightsLayer({
         createPortal(
           <div className="silo-sb-toast silo-highlight-error" role="alert">
             {api.error}
+            {api.retry && (
+              <button type="button" onClick={api.retry}>
+                Retry
+              </button>
+            )}
           </div>,
           container,
         )}

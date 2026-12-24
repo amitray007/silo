@@ -605,6 +605,15 @@
   padding: 24px;
   background: var(--bg);
 }
+.silo-login-overlay {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
 .silo-login-card {
   width: min(360px, 100%);
   padding: 24px;
@@ -2358,6 +2367,19 @@
   display: inline;
 }
 
+.silo-palette-more {
+  flex: 1;
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: 0 12px;
+  color: var(--fnt);
+}
+.silo-palette-more > span:last-child {
+  color: var(--ink);
+  font-weight: 500;
+}
+
 /* Settings → AI → Quick actions: rows are siblings of the feature rows above them. */
 .silo-qa-list {
   margin-bottom: 8px;
@@ -2765,5 +2787,31 @@
   .silo-settings-panel .silo-model-picker {
     flex: 1;
     min-width: 0;
+  }
+}
+
+.silo-inline-retry {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 6px 12px;
+  color: var(--mut);
+  font-size: var(--text-sm);
+}
+.silo-inline-retry button {
+  min-height: 28px;
+  border: 0.5px solid var(--line);
+  border-radius: 6px;
+  padding: 0 10px;
+  background: var(--bg2);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+@media (pointer: coarse) {
+  .silo-inline-retry button {
+    min-height: 44px;
   }
 }

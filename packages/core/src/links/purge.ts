@@ -1,5 +1,6 @@
 import { db, links } from '@silo/db';
 import { sql } from 'drizzle-orm';
+import { getSetting } from '../settings/settings.js';
 
 /**
  * Options for `purgeTrash`. The window is expressed as a whole number of
@@ -23,16 +24,28 @@ export type PurgeTrashOptions = {
   batchSize?: number;
 };
 
-/**
- * The trash retention window in days — a trashed link auto-purges after this
- * many days (the mockup's "auto-empties after 30 days" / the sidebar's "30d").
- * Exposed read-only so an adapter (the API's `GET /counts`) can show it; a
- * user-configurable cycle (7/30/90) is deferred to a settings store.
- */
+/** The retention window when the owner has chosen none. */
 export const PURGE_WINDOW_DAYS = 30;
 
 const DEFAULT_OLDER_THAN_DAYS = PURGE_WINDOW_DAYS;
 const DEFAULT_BATCH_SIZE = 500;
+
+/** The `SILO_TRASH_PURGE_DAYS` override; 0 would empty Trash at once, so the floor is 1. */
+function purgeDaysOverride(): number | undefined {
+  const raw = process.env.SILO_TRASH_PURGE_DAYS?.trim();
+  if (!raw) return undefined;
+  const days = Number(raw);
+  if (Number.isInteger(days) && days >= 1) return days;
+  console.warn(
+    `[silo/core] SILO_TRASH_PURGE_DAYS="${raw}" must be an integer >= 1; using the Trash setting.`,
+  );
+  return undefined;
+}
+
+/** The retention window in effect: the env override, else the owner's Trash setting. */
+export async function getPurgeWindowDays(): Promise<number> {
+  return purgeDaysOverride() ?? (await getSetting('trashPurgeDays'));
+}
 
 /**
  * Permanently deletes trashed links (`deleted_at IS NOT NULL`) whose

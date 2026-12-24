@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { useEditLink, useTrashLink } from '../api/hooks';
 import type { LinkJson } from '../api/types';
 import { layoutMedia, useMediaQuery } from '../lib/breakpoints';
-import { deriveDomain } from '../lib/url';
+import { deriveDomain, displayTitle } from '../lib/url';
 import { Chip } from './Chip';
+import { ConfirmDialog } from './ConfirmDialog';
 import { ModalHeader, ModalShell } from './ModalShell';
 import { useRowMenu } from './RowMenuContext';
 import { ReaderIcon } from './reader/ReaderIcon';
@@ -18,35 +19,51 @@ export function EditModal({
 }) {
   const { closeEdit } = useRowMenu();
   const phone = useMediaQuery(layoutMedia.phone);
-  const [title, setTitle] = useState(link.title ?? '');
-  const [description, setDescription] = useState(link.description ?? '');
-  const [note, setNote] = useState(link.notes ?? '');
+  // The fields as they opened: a later refetch must not read as the reader's edit.
+  const [opened] = useState(() => ({
+    title: link.title ?? '',
+    description: link.description ?? '',
+    note: link.notes ?? '',
+  }));
+  const [title, setTitle] = useState(opened.title);
+  const [description, setDescription] = useState(opened.description);
+  const [note, setNote] = useState(opened.note);
+  const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   const [tagsOpen, setTagsOpen] = useState(focus === 'tags');
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
   const noteRef = useRef<HTMLTextAreaElement>(null);
   const tags = useLinkTags(link);
   const edit = useEditLink(link.id);
-  const trash = useTrashLink();
+  const trash = useTrashLink({ ownError: true });
   const domain = deriveDomain(link.url);
   const busy = edit.isPending || trash.isPending;
   useEffect(() => {
     if (focus === 'note') noteRef.current?.focus();
     if (focus === 'tags') document.getElementById('edit-tags')?.focus();
   }, [focus]);
+  const changes = () => {
+    const patch: { title?: string; description?: string; note?: string } = {};
+    if (title !== opened.title) patch.title = title;
+    if (description !== opened.description) patch.description = description;
+    if (note !== opened.note) patch.note = note;
+    return patch;
+  };
+  const dismiss = () => {
+    if (busy) return;
+    if (Object.keys(changes()).length) setConfirmingDiscard(true);
+    else closeEdit();
+  };
   const close = () => {
     if (busy) return;
     if (tagsOpen) {
       setTagsOpen(false);
       document.getElementById('edit-tags')?.blur();
-    } else closeEdit();
+    } else dismiss();
   };
   const save = () => {
     if (busy) return;
-    const patch: { title?: string; description?: string; note?: string } = {};
-    if (title !== (link.title ?? '')) patch.title = title;
-    if (description !== (link.description ?? '')) patch.description = description;
-    if (note !== (link.notes ?? '')) patch.note = note;
+    const patch = changes();
     if (!Object.keys(patch).length) {
       closeEdit();
       return;
@@ -75,14 +92,12 @@ export function EditModal({
       Move to trash
     </button>
   );
-  return (
+  const modal = (
     <ModalShell
       width={448}
       ariaLabel="Edit link"
       onClose={close}
-      onDragClose={() => {
-        if (!busy) closeEdit();
-      }}
+      onDragClose={dismiss}
       maxHeight="calc(100dvh - 32px)"
       onKeyDown={(event) => {
         if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
@@ -177,5 +192,22 @@ export function EditModal({
         </button>
       </div>
     </ModalShell>
+  );
+  return (
+    <>
+      {modal}
+      {confirmingDiscard && (
+        <ConfirmDialog
+          title="Discard changes?"
+          item={displayTitle(link)}
+          action="Discard"
+          cancelLabel="Keep editing"
+          onConfirm={closeEdit}
+          onClose={() => setConfirmingDiscard(false)}
+        >
+          Your edits to this link are not saved.
+        </ConfirmDialog>
+      )}
+    </>
   );
 }

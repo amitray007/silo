@@ -126,6 +126,28 @@ describeIfPg('runSweepEnriching (integration)', () => {
     expect(after.rows[0]).toEqual({ capture_status: 'full', enrich_floor_status: null });
   });
 
+  it('counts each restart and settles the link at the attempt cap', async () => {
+    process.env.SILO_ENRICHING_STALE_MINUTES = '15';
+    const { id } = await insertEnrichingLink(
+      'https://example.com/sweep-cap',
+      new Date(Date.now() - 30 * MINUTE_MS),
+    );
+    const makeStale = () =>
+      rawDb.execute(
+        sql`update links set updated_at = now() - interval '30 minutes' where id = ${id}`,
+      );
+
+    for (let run = 1; run <= core.ENRICH_ATTEMPT_CAP; run += 1) {
+      await sweepJobMod.runSweepEnriching();
+      expect((await core.getById(id))?.enrichAttempts).toBe(run);
+      await makeStale();
+    }
+    const result = await sweepJobMod.runSweepEnriching();
+
+    expect(result.reenqueued).toBe(0);
+    expect((await core.getById(id))?.captureStatus).toBe('bare');
+  });
+
   it('does NOT sweep a recently-updated (fresh) enriching link', async () => {
     process.env.SILO_ENRICHING_STALE_MINUTES = '15';
     // insertEnrichingLink's createLink call itself enqueues one job via the
