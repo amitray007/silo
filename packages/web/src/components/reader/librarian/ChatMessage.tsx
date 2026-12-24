@@ -17,6 +17,7 @@ import {
 } from 'streamdown';
 import { useChatAppearance } from '../../../lib/chatAppearance';
 import { copyLabel, useCopyFlash } from '../../SettingsTabs/copyFlash';
+import { DIAGRAM_FAILED_NOTE } from '../diagramSource';
 import { ReaderIcon } from '../ReaderIcon';
 import { AnswerActions, type AnswerControls } from './AnswerActions';
 import { ApprovalRow } from './ApprovalRow';
@@ -50,6 +51,19 @@ const markdownComponents: NonNullable<React.ComponentProps<typeof Streamdown>['c
   a: ({ href, children }) => <Citation href={href}>{children}</Citation>,
   img: () => null,
 };
+
+function UnrenderedDiagram({ chart }: { chart: string }) {
+  return (
+    <>
+      <pre className="silo-chat-diagram-source">
+        <code>{chart}</code>
+      </pre>
+      <p className="silo-reader-block-note">{DIAGRAM_FAILED_NOTE}</p>
+    </>
+  );
+}
+
+const mermaidOptions = { errorComponent: UnrenderedDiagram };
 
 /** Words fade in as they arrive; sd-fadeIn and the reduced-motion rule live in reader-librarian.css. */
 const wordFade: AnimateOptions = { animation: 'fadeIn', duration: 250, sep: 'word' };
@@ -259,6 +273,7 @@ export const ChatMessage = memo(function ChatMessage({
                   isAnimating={streaming}
                   rehypePlugins={citationPlugins}
                   plugins={plugins}
+                  mermaid={mermaidOptions}
                   shikiTheme={codeThemes}
                   components={markdownComponents}
                 >

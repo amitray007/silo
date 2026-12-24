@@ -112,6 +112,7 @@ it('shows an external citation as a pill with its link text in a new tab', async
   expect(pill.getAttribute('rel')).toBe('noopener noreferrer');
   fireEvent.mouseEnter(pill);
   expect(screen.getByRole('tooltip').textContent).toContain('example.com');
+  expect(document.querySelector('img')).toBeNull();
 });
 
 it('lists only the cited links under a finished answer in a Sources menu', async () => {

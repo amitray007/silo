@@ -1,5 +1,6 @@
+import { canonicalize } from '@silo/core';
 import type { LibrarianToolSource } from '@silo/core/ai-credential';
-import { jsonSchema, type Tool, tool } from 'ai';
+import { jsonSchema, type Tool, tool, type UIMessage } from 'ai';
 
 const APPROVAL_TOOLS = [
   'trash_link',
@@ -8,6 +9,9 @@ const APPROVAL_TOOLS = [
   'delete_highlight',
   'unsubscribe_feed',
 ] as const;
+/** Fetch an address, so they run unasked only for one the owner typed. */
+const ADDRESS_TOOLS = ['capture_link', 'subscribe_feed'] as const;
+
 function needsApproval(name: string, input: Record<string, unknown>): boolean {
   return (
     APPROVAL_TOOLS.some((tool) => tool === name) ||
@@ -15,16 +19,55 @@ function needsApproval(name: string, input: Record<string, unknown>): boolean {
     (name === 'rename_tag' && input.merge === true)
   );
 }
-export const toolApproval = {
-  ...Object.fromEntries(APPROVAL_TOOLS.map((name) => [name, 'user-approval' as const])),
-  ...Object.fromEntries(
-    ['edit_link', 'edit_highlight', 'rename_tag'].map((name) => [
-      name,
-      (input: Record<string, unknown>) =>
-        needsApproval(name, input) ? ('user-approval' as const) : ('not-applicable' as const),
-    ]),
-  ),
-};
+function canonicalAddresses(candidates: string[]): string[] {
+  return candidates.map(canonicalize).flatMap(({ canonical, ok }) => (ok ? [canonical] : []));
+}
+
+/** Each word with and without the punctuation a sentence or Markdown link puts around it. */
+function typedWords(text: string): string[] {
+  return text.split(/[\s<>"`]+|\]\(/).flatMap((word) => {
+    const opened = word.replace(/^[('[{]+/, '');
+    return [opened, opened.replace(/[.,;:!?'\])}]+$/, '')];
+  });
+}
+
+function ownerAddresses(messages: readonly UIMessage[]): ReadonlySet<string> {
+  const words = messages
+    .filter((message) => message.role === 'user')
+    .flatMap((message) => message.parts)
+    .flatMap((part) => (part.type === 'text' ? typedWords(part.text) : []));
+  return new Set(canonicalAddresses(words.filter(Boolean)));
+}
+
+function allTyped(input: Record<string, unknown>, typed: ReadonlySet<string>): boolean {
+  const requested = [input.url, input.urls].flat().filter((address) => address !== undefined);
+  return requested.every((address) => {
+    if (typeof address !== 'string') return false;
+    const [canonical] = canonicalAddresses([address]);
+    return canonical !== undefined && typed.has(canonical);
+  });
+}
+
+export function toolApproval(messages: readonly UIMessage[]) {
+  const typed = ownerAddresses(messages);
+  const ask = (needed: boolean) =>
+    needed ? ('user-approval' as const) : ('not-applicable' as const);
+  return {
+    ...Object.fromEntries(APPROVAL_TOOLS.map((name) => [name, 'user-approval' as const])),
+    ...Object.fromEntries(
+      ['edit_link', 'edit_highlight', 'rename_tag'].map((name) => [
+        name,
+        (input: Record<string, unknown>) => ask(needsApproval(name, input)),
+      ]),
+    ),
+    ...Object.fromEntries(
+      ADDRESS_TOOLS.map((name) => [
+        name,
+        (input: Record<string, unknown>) => ask(!allTyped(input, typed)),
+      ]),
+    ),
+  };
+}
 const OUTPUT_CAP = 24000;
 
 /** MCP tools put bodies such as an article's full text in structured content, not in the text part. */
@@ -57,7 +100,7 @@ export async function librarianTools(
           'list_trash',
         ]).has(spec.name)) ||
       spec.name === 'export_links' ||
-      (!approvalSecret && APPROVAL_TOOLS.some((name) => name === spec.name))
+      (!approvalSecret && [...APPROVAL_TOOLS, ...ADDRESS_TOOLS].some((name) => name === spec.name))
     )
       continue;
     tools[spec.name] = tool({

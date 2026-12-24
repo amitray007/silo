@@ -3,7 +3,8 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { credential } from '../test-helpers.js';
 
-vi.mock('@silo/core', () => ({
+vi.mock('@silo/core', async (importOriginal) => ({
+  canonicalize: (await importOriginal<typeof import('@silo/core')>()).canonicalize,
   saveChatMessages: vi.fn(),
   updateInitialChatTitle: vi.fn(),
   replaceLastAnswer: vi.fn(),
@@ -516,6 +517,7 @@ describe('Librarian streaming', () => {
         ['', 'new note', null].map((note) => ({ name, input: { id: 'link1', note }, approved })),
       ),
       { name: 'rename_tag', input: { name: 'a', newName: 'b', merge: true }, approved },
+      { name: 'capture_link', input: { url: 'https://unmentioned.example' }, approved },
     ]),
   ])('ends for signed approval and resumes with approved=%s', async ({ name, input, approved }) => {
     vi.mocked(resolveAiFeatureCredential).mockResolvedValue(credential);

@@ -40,26 +40,18 @@ afterEach(() => {
 
 it.each([
   ['click JavaScript', 'flowchart TD\n A[Safe] --> B[End]\n click A "javascript:alert(1)"'],
-  ['href', 'flowchart TD\n A[Safe] --> B[End]\n click A href "https://evil.test/link"'],
-  [
-    'classDef URL',
-    'flowchart TD\n A[Safe] --> B[End]\n classDef hostile fill:url\\28https://evil.test/fill\\29,stroke-width:3px;\n class A hostile;',
-  ],
-  [
-    'style URL',
-    'flowchart TD\n A[Safe] --> B[End]\n style A fill:url\\28https://evil.test/style\\29,stroke-dasharray:5 5;',
-  ],
+  ['href', 'flowchart TD\n A[Safe] --> B[End]\n click A href "/link"'],
   [
     'themeCSS directive',
-    '%%{init: {"themeCSS":"@import url(https://evil.test/theme); .node {fill:url(https://evil.test/fill)}"}}%%\nflowchart TD\n A[Safe] --> B[End]',
+    '%%{init: {"themeCSS":"@import url(/theme); .node {fill:url(/fill)}"}}%%\nflowchart TD\n A[Safe] --> B[End]',
   ],
   [
     'fontFamily directive',
-    '%%{init: {"fontFamily":"evil; background-image:url(https://evil.test/font)","themeVariables":{"fontFamily":"url(https://evil.test/nested)"}}}%%\nflowchart TD\n A[Safe] --> B[End]',
+    '%%{init: {"fontFamily":"evil; background-image:url(/font)","themeVariables":{"fontFamily":"url(/nested)"}}}%%\nflowchart TD\n A[Safe] --> B[End]',
   ],
   [
     'HTML labels',
-    '%%{init: {"securityLevel":"loose","htmlLabels":true,"flowchart":{"htmlLabels":true}}}%%\nflowchart TD\n A["<img src=\'https://evil.test/image\' onerror=\'alert(1)\'><b>Safe</b>"] --> B[End]',
+    '%%{init: {"securityLevel":"loose","htmlLabels":true,"flowchart":{"htmlLabels":true}}}%%\nflowchart TD\n A["<b onclick=\'alert(1)\'>Safe</b>"] --> B[End]',
   ],
 ])(
   'sanitizes hostile %s through the real Mermaid engine',
@@ -121,3 +113,18 @@ it.each(['classDef hostile', 'style A'])(
     );
   },
 );
+
+it('leaves a diagram that names a resource as source, without drawing it', async () => {
+  const draw = vi.spyOn(mermaid, 'render');
+  const pre = document.createElement('pre');
+  const code = document.createElement('code');
+  code.textContent = 'flowchart TD\n A@{ img: "https://host.test/a.png" }';
+  pre.append(code);
+  document.body.append(pre);
+  await renderDiagram(code, () => true);
+  expect(draw).not.toHaveBeenCalled();
+  expect(pre.isConnected).toBe(true);
+  expect(document.querySelector('.silo-reader-block-note')?.textContent).toBe(
+    'Diagram could not be rendered',
+  );
+});

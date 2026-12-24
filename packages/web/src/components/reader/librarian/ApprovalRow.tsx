@@ -45,12 +45,19 @@ export function ApprovalRow({
     highlight?.quote,
     feed.data?.feed.title,
   );
+  const addresses = requestedAddresses(name, args);
   return (
     <fieldset className="silo-chat-approval" aria-label={sentence}>
       <p className="silo-chat-approval-ask">{sentence}</p>
       {(name === 'edit_link' || name === 'edit_highlight') && (
         <p className="silo-chat-approval-note">{String(args.note ?? '').slice(0, 80)}</p>
       )}
+      {addresses.map((address, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: the list is fixed and may repeat an address.
+        <p key={index} className="silo-chat-approval-note">
+          {address}
+        </p>
+      ))}
       {expired ? (
         <p className="silo-chat-approval-expired">Expired. Ask again.</p>
       ) : (
@@ -72,6 +79,12 @@ export function ApprovalRow({
   );
 }
 
+/** The addresses the tool will fetch: `urls` wins over `url`, as in the tool itself. */
+function requestedAddresses(name: string, args: Record<string, unknown>): string[] {
+  if (name !== 'capture_link' && name !== 'subscribe_feed') return [];
+  return [args.urls ?? args.url].flat().map(String);
+}
+
 function approvalSentence(
   name: string,
   args: Record<string, unknown>,
@@ -81,6 +94,10 @@ function approvalSentence(
   feed?: string,
 ): string {
   switch (name) {
+    case 'capture_link':
+      return 'Save to your library?';
+    case 'subscribe_feed':
+      return 'Subscribe to this feed?';
     case 'trash_link':
       return `Move ${target} to trash?`;
     case 'hard_delete_link':

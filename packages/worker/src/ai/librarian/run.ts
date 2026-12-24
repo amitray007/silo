@@ -132,7 +132,7 @@ export async function runLibrarian(request: LibrarianRequest): Promise<Response>
         smoothStream({ chunking: new Intl.Segmenter(undefined, { granularity: 'word' }) }),
       ],
       tools,
-      toolApproval,
+      toolApproval: toolApproval(originalMessages),
       ...(approvalSecret ? { experimental_toolApprovalSecret: approvalSecret } : {}),
       stopWhen: isStepCount(8),
       maxRetries: 2,

@@ -1,6 +1,7 @@
 import createDOMPurify from 'dompurify';
 import mermaid from 'mermaid';
 import { mermaidConfig } from './diagramPalette';
+import { DIAGRAM_FAILED_NOTE, diagramLoadsResources } from './diagramSource';
 
 let sequence = 0;
 let tail: Promise<void> = Promise.resolve();
@@ -43,10 +44,21 @@ function sanitizeDiagram(svg: string): DocumentFragment {
   return fragment;
 }
 
+function noteFailure(pre: HTMLElement): void {
+  const note = document.createElement('p');
+  note.className = 'silo-reader-block-note';
+  note.textContent = DIAGRAM_FAILED_NOTE;
+  pre.after(note);
+}
+
 async function draw(code: HTMLElement, active: () => boolean): Promise<void> {
   const pre = code.parentElement;
   if (!pre || !active()) return;
   const source = code.textContent ?? '';
+  if (diagramLoadsResources(source)) {
+    noteFailure(pre);
+    return;
+  }
   mermaid.initialize(mermaidConfig(pre));
   try {
     const { svg } = await mermaid.render(`silo-diagram-${++sequence}`, source);
@@ -66,11 +78,7 @@ async function draw(code: HTMLElement, active: () => boolean): Promise<void> {
     details.append(pre);
     figure.append(details);
   } catch {
-    if (!active()) return;
-    const note = document.createElement('p');
-    note.className = 'silo-reader-block-note';
-    note.textContent = 'Diagram could not be rendered';
-    pre.after(note);
+    if (active()) noteFailure(pre);
   }
 }
 
