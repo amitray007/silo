@@ -304,6 +304,27 @@ describe('EditModal', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it.each([
+    ['Escape', () => fireEvent.keyDown(document, { key: 'Escape' })],
+    [
+      'a click outside',
+      () => {
+        const scrim = screen.getByRole('dialog', { name: 'Edit link' }).parentElement as Element;
+        fireEvent.pointerDown(scrim);
+        fireEvent.click(scrim);
+      },
+    ],
+  ])('asks before %s drops typed text', (_, leave) => {
+    renderModal();
+    fireEvent.change(screen.getByLabelText(/^Note/), { target: { value: 'typed' } });
+    leave();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
+    expect((screen.getByLabelText(/^Note/) as HTMLTextAreaElement).value).toBe('typed');
+    leave();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(screen.queryByRole('dialog', { name: 'Edit link' })).toBeNull();
+  });
+
   it('clicking inside the panel does not close the modal', () => {
     renderModal();
     fireEvent.click(screen.getByText('Edit link'));
