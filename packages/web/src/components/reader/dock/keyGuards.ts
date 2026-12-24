@@ -4,7 +4,7 @@
  */
 
 /** The dock's own sheet is a dialog too, and the dock's keys keep working beside it. */
-const DOCK_SHEET_CLASS = 'silo-type-sheet';
+export const DOCK_SHEET_CLASS = 'silo-type-sheet';
 
 const OTHER_OVERLAY = `[role="alertdialog"], [role="dialog"]:not(.${DOCK_SHEET_CLASS}), [role="menu"]`;
 /** Controls that use the arrow keys themselves. */

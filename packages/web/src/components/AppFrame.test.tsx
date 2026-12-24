@@ -401,6 +401,17 @@ describe('AppFrame', () => {
       expect(dialogs[0]?.getAttribute('aria-label')).toMatch(/edit/i);
     });
 
+    it('⌘K still opens search beside an open reader dock sheet', () => {
+      mockAppFrameFetch();
+      const { container } = renderAppFrame();
+      const sheet = document.createElement('div');
+      sheet.className = 'silo-type-sheet';
+      sheet.setAttribute('role', 'dialog');
+      container.append(sheet);
+      pressCmdK();
+      expect(screen.getByRole('dialog', { name: 'Command palette' })).toBeDefined();
+    });
+
     it('⌘K does nothing while the Settings modal is open', () => {
       mockAppFrameFetch();
       renderAppFrame();

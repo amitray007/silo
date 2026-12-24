@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { DOCK_SHEET_CLASS } from '../components/reader/dock/keyGuards';
 import { parseSearchQuery } from './parseSearchQuery';
 import { useDebouncedValue } from './useDebouncedValue';
 import { isTextEntryElement } from './usePasteCapture';
@@ -21,7 +22,7 @@ const SEARCH_DEBOUNCE_MS = 120;
 function isOtherDialogOpen(): boolean {
   return Boolean(
     document.querySelector(
-      '[role="dialog"]:not(.silo-palette), [role="alertdialog"], dialog[open]',
+      `[role="dialog"]:not(.silo-palette, .${DOCK_SHEET_CLASS}), [role="alertdialog"], dialog[open]`,
     ),
   );
 }
