@@ -133,6 +133,7 @@ function resolveEmbed(
       'youtube.com',
       'www.youtube.com',
       'm.youtube.com',
+      'music.youtube.com',
       'youtu.be',
       'www.youtube-nocookie.com',
     ].includes(url.hostname)
