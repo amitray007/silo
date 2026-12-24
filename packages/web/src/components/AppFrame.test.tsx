@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -452,5 +452,21 @@ describe('AppFrame notices', () => {
 
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain("Couldn't save example.com");
+  });
+
+  it('says a paste made offline is waiting, until it is sent', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      jsonResponse({ live: 0, trash: 0, purgeWindowDays: 30 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    renderAppFrame();
+    onlineManager.setOnline(false);
+    try {
+      paste('https://example.com/article');
+      await screen.findByText('Waiting for connection');
+    } finally {
+      onlineManager.setOnline(true);
+    }
+    await waitFor(() => expect(screen.queryByText('Waiting for connection')).toBeNull());
   });
 });
