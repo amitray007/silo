@@ -1,5 +1,6 @@
 import { db, links } from '@silo/db';
 import { type SQL, sql } from 'drizzle-orm';
+import { splitUrlTerms } from './search-terms.js';
 
 export const CANDIDATE_PROBE_FLOOR = 512;
 // Share of the planner's `links` row estimate at which candidate membership stops beating a scan.
@@ -18,7 +19,7 @@ export async function librarySearchSource(
   // OR their prefixes because AND terms may live on different tags.
   const tagQuery = sql`coalesce((
     select string_agg(quote_literal(term) || ':*', ' | ')
-    from unnest(tsvector_to_array(to_tsvector('english', ${query}))) as term
+    from unnest(tsvector_to_array(to_tsvector('english', ${`${query} ${splitUrlTerms(query)}`}))) as term
   ), '')::tsquery`;
   // A negative websearch query can match an empty vector, including links without any tags.
   const matchesEmpty = sql`''::tsvector @@ ${tsQuery}`;

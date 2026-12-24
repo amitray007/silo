@@ -11,6 +11,7 @@ import {
   type PageParams,
 } from './pagination.js';
 import { librarySearchSource } from './search-candidates.js';
+import { splitUrlTerm, splitUrlTerms } from './search-terms.js';
 
 /**
  * Shared query-building + query-running helpers for link search
@@ -93,6 +94,9 @@ export function sanitizeQuery(query: string): string {
  * operator: quoting is what keeps `a & b`, `!`, `(`, `)`, `:*`, `a')--`, etc.
  * from becoming anything other than literal search terms.
  *
+ * A token with URL punctuation (`paulgraham.com`, a slug, a pasted address)
+ * also matches its split words as a phrase, which is how the index stores a URL.
+ *
  * Returns `undefined` when every token strips to empty (empty string,
  * whitespace-only input) — callers must treat that as "no FTS-side match"
  * and, if `buildSubstringMatch` ALSO returns `undefined` for the same input,
@@ -102,12 +106,18 @@ export function buildPrefixTsQuery(query: string): string | undefined {
   const tokens = query.split(/\s+/).filter((token) => token.length > 0);
   if (tokens.length === 0) return undefined;
 
-  const escaped = tokens.map(
-    (token) => `'${token.replaceAll('\\', '\\\\').replaceAll("'", "''")}'`,
-  );
-  const lastIndex = escaped.length - 1;
-  const withPrefix = escaped.map((lexeme, i) => (i === lastIndex ? `${lexeme}:*` : lexeme));
-  return withPrefix.join(' & ');
+  const lastIndex = tokens.length - 1;
+  return tokens.map((token, i) => tokenTsQuery(token, i === lastIndex ? ':*' : '')).join(' & ');
+}
+
+function tokenTsQuery(token: string, suffix: string): string {
+  const whole = `${quoteLexeme(token)}${suffix}`;
+  const split = splitUrlTerm(token);
+  return split ? `(${whole} | ${quoteLexeme(split)}${suffix})` : whole;
+}
+
+function quoteLexeme(text: string): string {
+  return `'${text.replaceAll('\\', '\\\\').replaceAll("'", "''")}'`;
 }
 
 /**
@@ -168,10 +178,15 @@ export function buildSubstringMatch(
   const trimmed = query.trim();
   if (trimmed.length === 0) return undefined;
 
-  const needle = escapeIlikeNeedle(trimmed);
-  const match = sql`${trigramText} ILIKE ${needle} ESCAPE '\\'`;
+  const match = trigramContains(trimmed);
+  const split = splitUrlTerms(trimmed);
+  const eitherMatch = split === trimmed ? match : sql`(${match} OR ${trigramContains(split)})`;
   const similarityRank = sql<number>`similarity(${trigramText}, ${trimmed})`;
-  return { match, similarityRank };
+  return { match: eitherMatch, similarityRank };
+}
+
+function trigramContains(text: string) {
+  return sql`${trigramText} ILIKE ${escapeIlikeNeedle(text)} ESCAPE '\\'`;
 }
 
 // Local aliases for drizzle's branded `SQL`/`SQL<number>` return types, kept
