@@ -89,7 +89,8 @@ export type SafeFetchBytesResult =
   | {
       ok: true;
       notModified?: true;
-      permanentRedirect?: true;
+      /** Where the leading run of permanent redirects ends: the address safe to store. */
+      permanentUrl?: string;
       bytes: Uint8Array;
       contentType: string | undefined;
       finalUrl: string;
@@ -297,9 +298,11 @@ function buildPinnedAgent(hostname: string, pinnedIp: string, family: number): A
   });
 }
 
+type Redirect = { nextUrl: string; permanent: boolean };
+
 /** Outcome of a single hop: either a terminal result, or a redirect to follow. */
 type HopOutcome =
-  | { kind: 'redirect'; nextUrl: string; permanent: boolean }
+  | ({ kind: 'redirect' } & Redirect)
   | { kind: 'done'; result: SafeFetchBytesResult };
 
 interface HopContext {
@@ -556,7 +559,7 @@ async function fetchBody(
 
   try {
     let currentUrl = rawUrl;
-    let permanentRedirect = false;
+    const redirects: Redirect[] = [];
 
     for (let hop = 0; hop <= maxRedirects; hop++) {
       const outcome = await performHop(currentUrl, {
@@ -573,9 +576,9 @@ async function fetchBody(
         allowLoopbackForTests,
       });
       if (outcome.kind === 'done') {
-        return withPermanentRedirect(outcome.result, permanentRedirect);
+        return withPermanentUrl(outcome.result, redirects);
       }
-      permanentRedirect = permanentRedirect || outcome.permanent;
+      redirects.push(outcome);
       currentUrl = outcome.nextUrl;
     }
 
@@ -727,9 +730,11 @@ function selectedHeaders(
 function notModifiedFlag(status: number): { notModified?: true } {
   return status === 304 ? { notModified: true } : {};
 }
-function withPermanentRedirect(
+function withPermanentUrl(
   result: SafeFetchBytesResult,
-  permanent: boolean,
+  redirects: Redirect[],
 ): SafeFetchBytesResult {
-  return result.ok && permanent ? { ...result, permanentRedirect: true } : result;
+  const temporary = redirects.findIndex((redirect) => !redirect.permanent);
+  const permanentUrl = redirects.slice(0, temporary < 0 ? undefined : temporary).at(-1)?.nextUrl;
+  return result.ok && permanentUrl ? { ...result, permanentUrl } : result;
 }

@@ -39,13 +39,14 @@ function validators(headers: Record<string, string>) {
 function prepare(
   parsed: ParsedFeed,
   response: Extract<SafeFetchResult, { ok: true }>,
+  requestedUrl: string,
   page?: { url: string; title: string },
 ): ResolvedFeed {
   const siteUrl = parsed.siteUrl ?? page?.url ?? new URL(response.finalUrl).origin;
   const headers = response.responseHeaders ?? {};
   return {
     ...parsed,
-    feedUrl: response.finalUrl,
+    feedUrl: response.permanentUrl ?? requestedUrl,
     siteUrl,
     title: parsed.title || page?.title || new URL(siteUrl).hostname,
     intervalSeconds: pollInterval(headers, parsed.ttlMinutes),
@@ -112,7 +113,7 @@ async function discover(
   const first = await fetchOne(initial);
   if (!first?.ok || first.notModified) return null;
   const parsed = parseFeedBody(first.html, first.finalUrl);
-  if (parsed) return prepareDirect(parsed, first, fetchOne);
+  if (parsed) return prepareDirect(parsed, first, initial, fetchOne);
   if (
     !/text\/html|application\/xhtml/i.test(first.contentType ?? '') &&
     !/<(?:html|head|link|!doctype)\b/i.test(first.html)
@@ -132,7 +133,7 @@ async function discover(
     const response = await fetchOne(candidate);
     if (!response?.ok || response.notModified) continue;
     const feed = parseFeedBody(response.html, response.finalUrl);
-    if (feed) return prepare(feed, response, page);
+    if (feed) return prepare(feed, response, candidate, page);
   }
   return null;
 }
@@ -162,15 +163,17 @@ export async function fetchFeedPoll(
   if (!parsed || response.status !== 200)
     return { kind: 'failure', message: 'The response is not a valid feed.' };
   const prepared = parsed.title
-    ? prepare(parsed, response, { url: feed.siteUrl ?? new URL(feed.feedUrl).origin, title: '' })
-    : await prepareDirect(parsed, response, (url) =>
+    ? prepare(parsed, response, feed.feedUrl, {
+        url: feed.siteUrl ?? new URL(feed.feedUrl).origin,
+        title: '',
+      })
+    : await prepareDirect(parsed, response, feed.feedUrl, (url) =>
         fetcher(url, {
           accept: FEED_ACCEPT,
           responseHeaderNames: RESPONSE_HEADERS,
           maxBodyBytes: DEFAULT_MAX_BODY_BYTES,
         }),
       );
-  if (!response.permanentRedirect) prepared.feedUrl = feed.feedUrl;
   return { kind: 'modified', feed: prepared };
 }
 
@@ -182,13 +185,15 @@ export function registerFeedResolver(): { close: () => void } {
 async function prepareDirect(
   parsed: ParsedFeed,
   first: Extract<SafeFetchResult, { ok: true }>,
+  requestedUrl: string,
   fetchOne: ReturnType<typeof discoveryFetcher>,
 ) {
   if (!parsed.title && parsed.siteUrl) {
     const site = await fetchOne(parsed.siteUrl, true);
-    if (site?.ok) return prepare(parsed, first, pageMetadata(site.html, site.finalUrl));
+    if (site?.ok)
+      return prepare(parsed, first, requestedUrl, pageMetadata(site.html, site.finalUrl));
   }
-  return prepare(parsed, first);
+  return prepare(parsed, first, requestedUrl);
 }
 function pollFailure(
   response: Extract<SafeFetchResult, { ok: false }>,
