@@ -17,6 +17,12 @@ describe('siloFetch', () => {
     expect(upstream).toHaveBeenCalledWith(`${BASE}/voices/af_heart.bin`, undefined);
   });
 
+  it('rejects an error reply for a voice, so it is never cached', async () => {
+    const { upstream, fetch } = setup();
+    upstream.mockResolvedValueOnce(new Response('<html>Bad gateway</html>', { status: 502 }));
+    await expect(fetch(HF_VOICE)).rejects.toThrow(/502/);
+  });
+
   it('accepts a URL object and a Request', async () => {
     const { upstream, fetch } = setup();
     await fetch(new URL(HF_VOICE));

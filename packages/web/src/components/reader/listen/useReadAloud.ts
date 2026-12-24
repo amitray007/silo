@@ -160,6 +160,15 @@ export function useReadAloud({
     if (segment && pane) scrollToSentence(pane, segment.range);
   }, []);
 
+  /** Free an engine that failed, so the next load builds a fresh one. */
+  const discardEngine = useCallback((id: EngineId) => {
+    const engine = engines.current.get(id);
+    if (!engine) return;
+    engine.dispose();
+    engines.current.delete(id);
+    loading.current.delete(id);
+  }, []);
+
   const pauseRef = useRef<() => void>(() => {});
   const releaseSpeech = useRef<() => void>(() => {});
   /** The one audio device. If it is suspended or interrupted while playing, playback pauses. */
@@ -199,13 +208,14 @@ export function useReadAloud({
             mark(undefined);
           },
           failed: (message) => {
+            discardEngine(live.current.engineId);
             patch(live.current.engineId, { status: 'error', error: message });
             setPlaying(false);
           },
           firstAudio: (ms) => setStats((previous) => ({ ...previous, firstAudioMs: ms })),
         },
       }),
-    [mark, audioContext, patch],
+    [mark, audioContext, patch, discardEngine],
   );
 
   const ensure = useCallback((): Segment[] => {

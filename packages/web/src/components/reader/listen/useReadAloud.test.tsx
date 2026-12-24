@@ -145,6 +145,25 @@ it('frees engines that are still loading when the article closes, and any that f
   expect(FakeAudioContext.last?.closed).toBe(true);
 });
 
+it('builds a fresh engine when Retry follows a failed one', async () => {
+  let broken = true;
+  fake.stream = async function* () {
+    if (broken) throw new Error('The voice worker crashed');
+    yield new Float32Array(2400).fill(0.5);
+  };
+  const { prose, scroll } = article();
+  const hook = renderHook(() => useReadAloud({ prose, scroll }));
+  act(() => hook.result.current.startAt(0));
+  await waitFor(() => expect(hook.result.current.status).toBe('error'));
+  expect(fake.made[0]?.disposed).toBe(1);
+  broken = false;
+  await act(async () => hook.result.current.retry());
+  await waitFor(() => expect(hook.result.current.status).toBe('ready'));
+  expect(fake.made).toHaveLength(2);
+  expect(hook.result.current.playing).toBe(true);
+  hook.unmount();
+});
+
 it('keeps a separate download state per engine', async () => {
   fake.hold.add('phonon');
   fake.progress.set('phonon', [42, 42, 100]);

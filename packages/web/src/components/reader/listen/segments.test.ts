@@ -84,6 +84,21 @@ describe('buildSegments', () => {
     expect(segments[0]?.range.toString()).toBe('This has some emphasis and a link inside.');
   });
 
+  it('reads across source line breaks and keeps the ranges on the text', () => {
+    const segments = buildSegments(prose('<p>A line that\nwraps here. Next\none.</p>'));
+    expect(segments.map((s) => s.text)).toEqual(['A line that wraps here.', 'Next one.']);
+    expect(segments.map((s) => s.range.toString())).toEqual([
+      'A line that\nwraps here.',
+      'Next\none.',
+    ]);
+  });
+
+  it('keeps the words on the two sides of a <br> apart', () => {
+    const segments = buildSegments(prose('<p>Roses are<br><em>red</em>.<br>Sky is<br>blue.</p>'));
+    expect(segments.map((s) => s.text)).toEqual(['Roses are red.', 'Sky is blue.']);
+    expect(segments.map((s) => s.range.toString())).toEqual(['Roses arered.', 'Sky isblue.']);
+  });
+
   it('skips text with no letters or digits', () => {
     expect(buildSegments(prose('<p>* * *</p><p>Real words.</p>')).map((s) => s.text)).toEqual([
       'Real words.',

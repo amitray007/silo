@@ -62,18 +62,37 @@ function pointAt(pieces: Piece[], offset: number, end: boolean): [Text, number] 
   return [(pieces[0] as Piece).node, 0];
 }
 
-/** The sentences of one block, each with a range over its text nodes. */
-function blockSegments(block: Element, nodes: Text[], firstId: number): Segment[] {
+/**
+ * The block's text, and where each node starts in it. A `<br>` adds a space that belongs to no
+ * node, so the words on its two sides stay apart.
+ */
+function blockText(block: Element, nodes: Text[]): { text: string; pieces: Piece[] } {
+  const breaks = block.querySelectorAll('br');
   const pieces: Piece[] = [];
   let text = '';
+  let next = 0;
   for (const node of nodes) {
+    let broken = false;
+    while (breaks[next]?.compareDocumentPosition(node) === Node.DOCUMENT_POSITION_FOLLOWING) {
+      broken = true;
+      next += 1;
+    }
+    if (broken) text += ' ';
     pieces.push({ node, start: text.length });
     text += node.data;
   }
+  return { text, pieces };
+}
+
+/** The sentences of one block, each with a range over its text nodes. */
+function blockSegments(block: Element, nodes: Text[], firstId: number): Segment[] {
+  const { text, pieces } = blockText(block, nodes);
+  // A source line break is not a sentence end. One space for each keeps the offsets.
+  const unwrapped = text.replace(/[\n\r\u0085\u2028\u2029]/g, ' ');
   const kind = /^H[1-6]$/.test(block.tagName) ? 'heading' : 'text';
   const segments: Segment[] = [];
-  for (const span of sentenceSpans(text)) {
-    const raw = text.slice(span.start, span.end);
+  for (const span of sentenceSpans(unwrapped)) {
+    const raw = unwrapped.slice(span.start, span.end);
     const spoken = raw.replace(/\s+/g, ' ').trim();
     if (!/[\p{L}\p{N}]/u.test(spoken)) continue;
     const start = span.start + (raw.length - raw.trimStart().length);
