@@ -78,6 +78,12 @@ describe('isChallengePage', () => {
     ).toEqual({ current: false, legacy: false });
   });
 
+  it('reads a challenge phrase in a long article as prose unless a vendor marker is present', () => {
+    const article = `<title>It took just a moment to change my life</title><body><p>${'word '.repeat(1_200)}</p>`;
+    expect(verdicts(`${article}</body>`).current).toBe(false);
+    expect(verdicts(`${article}<div id="px-captcha"></div></body>`).current).toBe(true);
+  });
+
   it('agrees with the full walk on both sides of the 5000-character cap', () => {
     for (let length = 4_990; length <= 5_010; length++) {
       const filler = 'y'.repeat(length - instruction.length);
