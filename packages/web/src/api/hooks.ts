@@ -486,8 +486,14 @@ type EditQueue = {
   confirmed: Fields | null;
 };
 
-/** A highlight still saving. `real` is set once the server answered but the cache has not shown it yet. */
-type PendingRow = HighlightJson & { real?: string };
+/**
+ * A highlight the server does not have yet, or `failed` to take. `real` is set once it answered
+ * but the cache has not shown the row yet.
+ */
+type PendingRow = HighlightJson & { real?: string; failed?: boolean };
+
+/** Note text the server refused, by highlight id. */
+type NoteDrafts = ReadonlyMap<string, string | null>;
 
 let draftCounter = 0;
 
@@ -500,15 +506,23 @@ function mapHighlights(
   );
 }
 
-/** Add rows still being saved to a link's highlights (a refetch must not hide them). */
+function toHighlight({ real: _real, failed: _failed, ...row }: PendingRow): HighlightJson {
+  return row;
+}
+
+/** A link's highlights with the writes the server does not have yet (a refetch must not hide them). */
 export function withPendingHighlights(
   saved: readonly HighlightJson[],
-  pending: readonly (HighlightJson & { real?: string })[],
+  pending: readonly PendingRow[],
+  drafts: NoteDrafts = new Map(),
 ): readonly HighlightJson[] {
-  if (pending.length === 0) return saved;
-  const shown = (row: HighlightJson & { real?: string }) =>
+  if (pending.length === 0 && drafts.size === 0) return saved;
+  const unshown = (row: PendingRow) =>
     !saved.some((item) => item.id === row.id || item.id === row.real);
-  return [...saved, ...pending.filter(shown).map(({ real: _real, ...row }) => row)];
+  return [...saved, ...pending.filter(unshown).map(toHighlight)].map((row) => {
+    const note = drafts.get(row.id);
+    return note === undefined ? row : { ...row, note };
+  });
 }
 
 function applyPatch(item: HighlightJson, patch: HighlightPatch): HighlightJson {
@@ -520,6 +534,7 @@ function applyPatch(item: HighlightJson, patch: HighlightPatch): HighlightJson {
 
 type WriterState = {
   removed: Set<string>;
+  failed: Set<string>;
 };
 
 /** What the edit queue needs from the writer: its state, the id lookup and the row patcher. */
@@ -527,6 +542,8 @@ type EditContext = {
   st: WriterState;
   realId: (id: string) => Promise<string>;
   patchRow: (id: string, change: (row: HighlightJson) => HighlightJson) => void;
+  setDraft: (id: string, note: string | null | undefined) => void;
+  resolveId: (id: string) => string;
 };
 
 /** Send one patch to the real id and note what the server confirmed. */
@@ -538,6 +555,13 @@ async function sendPatch(ctx: EditContext, root: string, queue: EditQueue, sent:
   );
   queue.confirmed = queue.confirmed && applyPatch({ ...highlight, ...queue.confirmed }, sent);
   ctx.patchRow(target, (row) => ({ ...row, updatedAt: highlight.updatedAt }));
+}
+
+/** Return the row to what the server has, keeping a refused note to show and send again. */
+function undoEdit(ctx: EditContext, root: string, queue: EditQueue, patch: HighlightPatch): void {
+  const back = queue.confirmed;
+  if (back) ctx.patchRow(root, (row) => ({ ...row, color: back.color, note: back.note }));
+  ctx.setDraft(ctx.resolveId(root), patch.note);
 }
 
 /** Send an edit and whatever newer edits queue behind it. */
@@ -552,12 +576,17 @@ async function runEdit(
     try {
       await sendPatch(ctx, root, queue, patch);
     } catch (error) {
-      // A newer edit is waiting: it goes next, and its result decides what stays.
-      if (!queue.pending) {
+      // The create failed: its row holds the edit and goes out with the create's retry.
+      if (ctx.st.failed.has(root)) {
+        queue.pending = null;
+        return;
+      }
+      // A newer edit is waiting: it carries the failed one, and its result decides what stays.
+      if (queue.pending) queue.pending = { ...patch, ...queue.pending };
+      else {
         // Deleted meanwhile: the failure means nothing now.
         if (ctx.st.removed.has(root)) return;
-        const back = queue.confirmed;
-        if (back) ctx.patchRow(root, (row) => ({ ...row, color: back.color, note: back.note }));
+        undoEdit(ctx, root, queue, patch);
         throw error;
       }
     }
@@ -568,8 +597,9 @@ async function runEdit(
 
 /**
  * Passage highlight writes (`POST /api/links/:id/highlights`, `PATCH` and `DELETE
- * /api/highlights/:id`). Each updates the screen at once and rolls back when the request
- * fails; the returned promise rejects so the caller can say so.
+ * /api/highlights/:id`). Each updates the screen at once; when the request fails the returned
+ * promise rejects. A failed delete or colour change rolls back. A new highlight or note text
+ * that failed stays on screen, `unsaved` names it, and `retry` sends it again.
  *
  * - A new highlight lives in `pending` (state, not the query cache) under a temporary id until
  *   the server answers, so a refetch in between cannot hide it. Edits and deletes made before
@@ -584,16 +614,17 @@ export function useHighlightWrites(linkId: string, shown?: readonly HighlightJso
   const queryClient = useQueryClient();
   const key = useMemo(() => queryKeys.link(linkId), [linkId]);
   const [pending, setPendingState] = useState<PendingRow[]>([]);
+  const [drafts, setDraftsState] = useState<NoteDrafts>(new Map());
   const state = useRef({
     rows: [] as PendingRow[],
     creating: new Map<string, Promise<string>>(),
-    created: new Map<string, HighlightJson>(),
     aliases: new Map<string, string>(),
     /** Real id -> the temporary id it replaced, so both name one queue. */
     origin: new Map<string, string>(),
     failed: new Set<string>(),
     removed: new Set<string>(),
     queues: new Map<string, EditQueue>(),
+    drafts: new Map<string, string | null>(),
   });
 
   // Once the cache shows a saved highlight, its pending copy has done its job.
@@ -612,6 +643,13 @@ export function useHighlightWrites(linkId: string, shown?: readonly HighlightJso
       st.rows = rows;
       setPendingState(rows);
     };
+    const setDraft = (id: string, note: string | null | undefined) => {
+      if (note === undefined) st.drafts.delete(id);
+      else st.drafts.set(id, note);
+      setDraftsState(new Map(st.drafts));
+    };
+    const markFailed = (id: string, failed: boolean) =>
+      setRows(st.rows.map((row) => (row.id === id ? { ...row, failed } : row)));
     const rootOf = (id: string) => st.origin.get(id) ?? id;
     const resolveId = (id: string) => st.aliases.get(id) ?? id;
     const find = (id: string): HighlightJson | undefined => {
@@ -640,78 +678,80 @@ export function useHighlightWrites(linkId: string, shown?: readonly HighlightJso
       return waiting ? await waiting : resolveId(id);
     };
 
-    const ctx: EditContext = { st, realId, patchRow };
+    const ctx: EditContext = { st, realId, patchRow, setDraft, resolveId };
 
-    const add = (draft: HighlightDraft): { id: string; saved: Promise<string> } => {
-      const id = `pending-${++draftCounter}`;
-      const now = new Date().toISOString();
-      setRows([
-        ...st.rows,
-        {
-          id,
-          quote: draft.quote,
-          prefix: draft.prefix,
-          suffix: draft.suffix,
-          startOffset: draft.startOffset,
-          endOffset: draft.endOffset,
-          color: draft.color,
-          note: draft.note ?? null,
-          createdAt: now,
-          updatedAt: now,
-        },
-      ]);
+    /** Send a pending row to the server as it now stands. */
+    const create = (row: PendingRow): Promise<string> => {
+      const { id } = row;
       const saved = apiPost<{ highlight: HighlightJson }>(
         `/api/links/${encodeURIComponent(linkId)}/highlights`,
         {
-          quote: draft.quote,
-          prefix: draft.prefix,
-          suffix: draft.suffix,
-          startOffset: draft.startOffset,
-          endOffset: draft.endOffset,
-          color: draft.color,
-          ...(draft.note ? { note: draft.note } : {}),
+          quote: row.quote,
+          prefix: row.prefix,
+          suffix: row.suffix,
+          startOffset: row.startOffset,
+          endOffset: row.endOffset,
+          color: row.color,
+          ...(row.note ? { note: row.note } : {}),
         },
       ).then(
         ({ highlight }) => {
           st.aliases.set(id, highlight.id);
           st.origin.set(highlight.id, id);
-          st.created.set(id, highlight);
           st.creating.delete(id);
-          const temp = st.rows.find((row) => row.id === id);
+          const temp = st.rows.find((item) => item.id === id);
           if (!st.removed.has(id)) {
             // Keep what the reader changed while the request was in flight.
-            const row = temp ? { ...highlight, color: temp.color, note: temp.note } : highlight;
+            const next = temp ? { ...highlight, color: temp.color, note: temp.note } : highlight;
             updateCache((list) =>
-              list.some((item) => item.id === row.id)
-                ? list.map((item) => (item.id === row.id ? row : item))
-                : [...list, row],
+              list.some((item) => item.id === next.id)
+                ? list.map((item) => (item.id === next.id ? next : item))
+                : [...list, next],
             );
           }
           // The row stays visible (as `real`) until the cache shows the saved one: no gap.
           setRows(
             st.removed.has(id)
-              ? st.rows.filter((row) => row.id !== id)
-              : st.rows.map((row) => (row.id === id ? { ...row, real: highlight.id } : row)),
+              ? st.rows.filter((item) => item.id !== id)
+              : st.rows.map((item) => (item.id === id ? { ...item, real: highlight.id } : item)),
           );
           return highlight.id;
         },
         (error: unknown) => {
           st.failed.add(id);
           st.creating.delete(id);
-          setRows(st.rows.filter((row) => row.id !== id));
+          markFailed(id, true);
           throw error;
         },
       );
       st.creating.set(id, saved);
       // The caller handles the failure; keep the stored copy from reporting it unhandled.
       saved.catch(() => {});
-      return { id, saved };
+      return saved;
+    };
+
+    const add = (draft: HighlightDraft): { id: string; saved: Promise<string> } => {
+      const id = `pending-${++draftCounter}`;
+      const now = new Date().toISOString();
+      const row = { ...draft, id, note: draft.note ?? null, createdAt: now, updatedAt: now };
+      setRows([...st.rows, row]);
+      return { id, saved: create(row) };
     };
 
     const edit = (id: string, patch: HighlightPatch): Promise<void> => {
+      if (patch.note !== undefined) setDraft(resolveId(id), undefined);
       const before = find(id);
       if (!before) return Promise.resolve();
       const root = rootOf(id);
+      if (st.failed.has(root)) {
+        patchRow(before.id, (row) => applyPatch(row, patch));
+        return Promise.resolve();
+      }
+      return enqueue(root, before, patch);
+    };
+
+    /** Run the edit now, or merge it into the one waiting behind the request in flight. */
+    const enqueue = (root: string, before: HighlightJson, patch: HighlightPatch): Promise<void> => {
       const queue = st.queues.get(root) ?? { flight: null, pending: null, confirmed: null };
       st.queues.set(root, queue);
       if (!queue.confirmed) queue.confirmed = { color: before.color, note: before.note };
@@ -727,6 +767,14 @@ export function useHighlightWrites(linkId: string, shown?: readonly HighlightJso
       return queue.flight;
     };
 
+    /** Put a row back into the cache at the place it had. */
+    const restore = (back: HighlightJson, at: number) =>
+      updateCache((all) => {
+        const restored = all.filter((item) => item.id !== back.id);
+        restored.splice(at < 0 ? restored.length : Math.min(at, restored.length), 0, back);
+        return restored;
+      });
+
     const remove = async (id: string): Promise<void> => {
       const root = rootOf(id);
       const row = find(id);
@@ -737,6 +785,16 @@ export function useHighlightWrites(linkId: string, shown?: readonly HighlightJso
       const at = list.findIndex((item) => item.id === row.id);
       if (saving) setRows(st.rows.filter((item) => item.id !== row.id));
       else updateCache((all) => all.filter((item) => item.id !== row.id));
+      // Never created: there is nothing to delete on the server.
+      if (st.failed.has(root)) return;
+      await deleteSaved(id, row, at);
+    };
+
+    /** Delete on the server; when that fails, put the row and its refused note back. */
+    const deleteSaved = async (id: string, row: PendingRow, at: number): Promise<void> => {
+      const root = rootOf(id);
+      const draft = st.drafts.get(row.id);
+      if (draft !== undefined) setDraft(row.id, undefined);
       try {
         const target = await realId(id);
         await apiDelete(`/api/highlights/${encodeURIComponent(target)}`);
@@ -744,19 +802,26 @@ export function useHighlightWrites(linkId: string, shown?: readonly HighlightJso
         // The create itself failed: the row is already gone and must not come back.
         if (st.failed.has(root)) throw error;
         st.removed.delete(root);
-        const back = st.created.get(root) ?? row;
-        updateCache((all) => {
-          const restored = all.filter((item) => item.id !== back.id);
-          restored.splice(at < 0 ? restored.length : Math.min(at, restored.length), 0, back);
-          return restored;
-        });
+        if (draft !== undefined) setDraft(resolveId(row.id), draft);
+        restore({ ...toHighlight(row), id: resolveId(row.id) }, at);
         throw error;
       }
     };
 
-    return { add, edit, remove, resolveId };
+    /** Send again every highlight and note the server does not have. */
+    const retry = () => {
+      for (const row of st.rows.filter((item) => item.failed)) {
+        st.failed.delete(row.id);
+        markFailed(row.id, false);
+        create(row);
+      }
+      for (const [id, note] of [...st.drafts]) edit(id, { note }).catch(() => {});
+    };
+
+    return { add, edit, remove, retry, resolveId };
   }, [queryClient, key, linkId]);
-  return { ...api, pending };
+  const unsaved = pending.some((row) => row.failed) ? 'highlight' : drafts.size ? 'note' : null;
+  return { ...api, pending, drafts, unsaved };
 }
 
 /** The paginated list cache, shared by query polling and optimistic writes. */
