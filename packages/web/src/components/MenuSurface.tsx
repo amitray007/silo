@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useRef } from 'react';
 import type { LinkJson } from '../api/types';
 import { layoutMedia } from '../lib/breakpoints';
-import { deriveDomain, deriveTitleFromUrl } from '../lib/url';
+import { deriveDomain, displayTitle } from '../lib/url';
 import { useEscapeLayer } from '../lib/useEscapeLayer';
 import { useSheetDrag } from '../lib/useSheetDrag';
 import { Chip } from './Chip';
@@ -14,7 +14,7 @@ export function LinkIdentity({ link }: { link: LinkJson }) {
     <div className="silo-menu-heading">
       <Chip domain={domain} size={18} />
       <div>
-        <div className="silo-menu-title">{link.title || deriveTitleFromUrl(link.url)}</div>
+        <div className="silo-menu-title">{displayTitle(link)}</div>
         <div className="silo-menu-domain">{domain}</div>
       </div>
     </div>

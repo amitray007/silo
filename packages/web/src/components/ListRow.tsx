@@ -3,7 +3,7 @@ import type { LinkJson } from '../api/types';
 import { layoutMedia } from '../lib/breakpoints';
 import { isFeedPost } from '../lib/isFeedPost';
 import { relativeTimeFromNow } from '../lib/relativeTime';
-import { deriveDomain, deriveTitleFromUrl } from '../lib/url';
+import { deriveDomain, displayTitle } from '../lib/url';
 import { useCompactLinks } from '../lib/useCompactLinks';
 import { useTitleReveal } from '../lib/useTitleReveal';
 import { Chip } from './Chip';
@@ -102,11 +102,7 @@ export function ListRow({
           <span className="silo-row-iconwrap">
             <Chip domain={domain} />
           </span>
-          <ScrambleText
-            className="silo-row-title"
-            text={link.title ?? deriveTitleFromUrl(link.url)}
-            reveal={revealTitle}
-          />
+          <ScrambleText className="silo-row-title" text={displayTitle(link)} reveal={revealTitle} />
           {isFeedPost(link) && link.savedLinkId && (
             <span className="silo-row-saved" title="Saved to Home">
               <ReaderIcon name="bookmarkFilled" size={16} />

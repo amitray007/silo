@@ -24,7 +24,7 @@ import { layoutMedia, useMediaQuery } from '../lib/breakpoints';
 import { useOverlayHistory } from '../lib/overlayHistory';
 import { isPaletteSurfaceOn } from '../lib/paletteSurface';
 import { isHoverCapable } from '../lib/pointer';
-import { deriveDomain, deriveTitleFromUrl } from '../lib/url';
+import { deriveDomain, displayTitle } from '../lib/url';
 import type { useCommandPalette } from '../lib/useCommandPalette';
 import { type PaletteScope, usePaletteScope } from '../lib/usePaletteScope';
 import { Chip } from './Chip';
@@ -131,7 +131,7 @@ function PaletteFeedBadge({ feed }: { feed: FeedJson }) {
 /** A single link result row (favicon + title + domain), scaled down from `LinkRow`'s look for the palette's tighter list. `Command.Item`'s own `onSelect` handles both click and Enter-while-active — no separate keydown handler needed. Renders trash-scope rows identically to library/tag ones (see `PaletteLinkResult`'s doc comment). Hover preview + inline source-line mirror the library row (`LinkRow`), gated per plugin by the palette `palette` flag; a generic link always gets its hover card. */
 function PaletteLinkRow({ link, feed }: { link: PaletteLinkResult; feed?: FeedJson | undefined }) {
   const domain = deriveDomain(link.url);
-  const title = link.title ?? deriveTitleFromUrl(link.url);
+  const title = displayTitle(link);
   const rowRef = useRef<HTMLSpanElement>(null);
   const { data: settings } = useSettings();
   const { scheduleShow, scheduleHide, dismiss } = useHoverPreview();

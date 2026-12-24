@@ -4,7 +4,7 @@ import { useSettings } from '../api/hooks';
 import type { LinkJson, SettingsMap, SourceData } from '../api/types';
 import { previewImageUrl } from '../lib/previewImage';
 import { relativeTimeFromNow } from '../lib/relativeTime';
-import { deriveDomain, deriveTitleFromUrl } from '../lib/url';
+import { deriveDomain, displayTitle } from '../lib/url';
 import { ReaderIcon } from './reader/ReaderIcon';
 
 /** Where the popover is pinned — `useHoverPreview` computes this from the hovered row's bounding rect, already clamped to the viewport (v3's `pvTop`/`pvLeft`). */
@@ -671,7 +671,7 @@ export function HoverPreview({
   onHide: () => void;
 }) {
   const domain = deriveDomain(link.url);
-  const title = link.title ?? deriveTitleFromUrl(link.url);
+  const title = displayTitle(link);
   const hasTags = link.tags.length > 0;
   const tagLine = link.tags.map((t) => `#${t}`).join('  ');
   const meta = relativeTimeFromNow(link.createdAt);

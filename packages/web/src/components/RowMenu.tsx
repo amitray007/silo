@@ -4,7 +4,7 @@ import { useRefreshReader, useRetryCapture, useTrashLink } from '../api/hooks';
 import type { LinkJson } from '../api/types';
 import { layoutMedia, useMediaQuery } from '../lib/breakpoints';
 import { isFeedPost } from '../lib/isFeedPost';
-import { deriveTitleFromUrl } from '../lib/url';
+import { displayTitle } from '../lib/url';
 import { MenuPresence } from './MenuPresence';
 import { MenuAction, MenuSurface } from './MenuSurface';
 import { useRowMenu } from './RowMenuContext';
@@ -44,7 +44,7 @@ export function LinkMenuActions({
   const [copied, setCopied] = useState(false);
   const [copiedOriginal, setCopiedOriginal] = useState(false);
   const trash = useTrashLink();
-  const retry = useRetryCapture(link.id, link.title ?? deriveTitleFromUrl(link.url));
+  const retry = useRetryCapture(link.id, displayTitle(link));
   const refresh = useRefreshReader(link.id);
   const refreshFailed = refresh.isError;
   const resetRefresh = refresh.reset;

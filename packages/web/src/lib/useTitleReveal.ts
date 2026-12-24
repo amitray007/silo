@@ -6,10 +6,10 @@ import {
   mountTitleRow,
   subscribeTitleReveals,
 } from './titleReveals';
-import { deriveTitleFromUrl } from './url';
+import { displayTitle } from './url';
 
 export function useTitleReveal(link: LinkJson) {
-  const title = link.title ?? deriveTitleFromUrl(link.url);
+  const title = displayTitle(link);
   const enriching = link.captureStatus === 'enriching';
   const pending = useSyncExternalStore(
     subscribeTitleReveals,
