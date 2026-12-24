@@ -4,6 +4,18 @@ import { useFeedPosts } from '../../api/feedHooks';
 import { useInfiniteLinks } from '../../api/hooks';
 import type { FeedTab, LinkJson } from '../../api/types';
 
+/** Loads the next page and returns every loaded link, the shape the reader steps through. */
+export function useFetchMoreLinks(
+  fetchNextPage: (options: { cancelRefetch: boolean }) => Promise<{
+    data?: { pages: { links: LinkJson[] }[] } | undefined;
+  }>,
+) {
+  return useCallback(async () => {
+    const result = await fetchNextPage({ cancelRefetch: false });
+    return result.data?.pages.flatMap((page) => page.links) ?? [];
+  }, [fetchNextPage]);
+}
+
 /**
  * The shared list-view orchestration behind `LibraryView` (`/`) and `TagView`
  * (`/tags/:name`) — plan 011, V3-2. Both screens are the same day-grouped
@@ -46,10 +58,7 @@ export function useListView(tag?: string, feedId?: string, tab: FeedTab = 'inbox
 
   const links = data?.pages.flatMap((page) => page.links) ?? [];
 
-  const triggerFetchNextPage = useCallback(async () => {
-    const result = await fetchNextPage({ cancelRefetch: false });
-    return result.data?.pages.flatMap((page) => page.links) ?? [];
-  }, [fetchNextPage]);
+  const triggerFetchNextPage = useFetchMoreLinks(fetchNextPage);
 
   return {
     links,

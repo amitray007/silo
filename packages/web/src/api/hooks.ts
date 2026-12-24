@@ -1,5 +1,6 @@
 import {
   type InfiniteData,
+  type QueryKey,
   queryOptions,
   useInfiniteQuery,
   useMutation,
@@ -911,6 +912,26 @@ export function useRecentLinks(tag?: string, enabled = true) {
   });
 }
 
+/** Pages one cursor-paged route. `path` may already carry a query string. */
+export function useCursorPages<Page extends { nextCursor?: string }>(
+  queryKey: QueryKey,
+  path: string,
+  enabled: boolean,
+) {
+  return useInfiniteQuery({
+    queryKey,
+    queryFn: ({ pageParam, signal }) => {
+      const cursor = pageParam
+        ? `${path.includes('?') ? '&' : '?'}cursor=${encodeURIComponent(pageParam)}`
+        : '';
+      return apiGet<Page>(`${path}${cursor}`, signal);
+    },
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page: Page) => page.nextCursor,
+    enabled,
+  });
+}
+
 /**
  * The command palette's / (formerly the omnibar's) live search (`GET
  * /api/links/search?q=&tag=`) — plan 011, V3-2; `tag` added plan 024
@@ -926,44 +947,28 @@ export function useRecentLinks(tag?: string, enabled = true) {
  */
 export function useSearchLinks(q: string, tag?: string) {
   const trimmed = q.trim();
-  return useQuery({
-    queryKey: queryKeys.search(trimmed, tag),
-    queryFn: () => {
-      const params = new URLSearchParams({ q: trimmed });
-      if (tag) params.set('tag', tag);
-      return apiGet<SearchResponse>(`/api/links/search?${params.toString()}`);
-    },
-    enabled: trimmed.length > 0,
-  });
+  const params = new URLSearchParams({ q: trimmed });
+  if (tag) params.set('tag', tag);
+  return useCursorPages<SearchResponse>(
+    queryKeys.search(trimmed, tag),
+    `/api/links/search?${params.toString()}`,
+    trimmed.length > 0,
+  );
 }
 
 /**
- * The command palette's tag-only view (plan 024): the first page of
- * `GET /api/links?tag=`, for when the parsed query is JUST a settled `#tag`
- * with no free text (`GET /api/links/search` always requires `q`, so a
- * tag-only filter has to go through the plain list route instead). A
- * one-shot `useQuery` (not `useInfiniteLinks`'s paginated machinery) — the
- * palette shows a first page of results, not a "load more" affordance, so
- * the simpler non-infinite hook is enough.
- *
- * Keyed on `queryKeys.tagOnlyList(tag)` — its OWN key family, deliberately
- * NOT `queryKeys.links({ tag })` (bugfix, see that key's doc comment):
- * `useInfiniteLinks(tag)` writes `InfiniteData<LinksResponse>` onto
- * `links({ tag })`, and this hook writes a bare `LinksResponse` — sharing
- * that key let whichever hook resolved last silently corrupt the other's
- * cached shape (`TagView` would crash reading `.pages` off a
- * non-infinite-shaped cache entry). A distinct key means opening the
- * palette for a tag that's also open as a `/tags/:name` browse fetches the
- * data twice rather than sharing one cache entry — a correct, cheap
- * tradeoff over a "shared cache" optimization that could crash a screen.
- * Disabled when `tag` is empty/undefined.
+ * The command palette's tag-only view: `GET /api/links?tag=`, for when the
+ * parsed query is JUST a settled `#tag` with no free text (`GET
+ * /api/links/search` always requires `q`). Keyed on `queryKeys.tagOnlyList`,
+ * its own family, so it stays apart from the tag page's list (see that key's
+ * doc comment). Disabled when `tag` is empty/undefined.
  */
 export function useLinksByTag(tag: string | undefined) {
-  return useQuery({
-    queryKey: queryKeys.tagOnlyList(tag ?? ''),
-    queryFn: () => apiGet<LinksResponse>(`/api/links?tag=${encodeURIComponent(tag ?? '')}`),
-    enabled: Boolean(tag),
-  });
+  return useCursorPages<LinksResponse>(
+    queryKeys.tagOnlyList(tag ?? ''),
+    `/api/links?tag=${encodeURIComponent(tag ?? '')}`,
+    Boolean(tag),
+  );
 }
 
 /**
@@ -1294,24 +1299,11 @@ export function useDeleteTag() {
   });
 }
 
-/**
- * The Trash screen's feed (`GET /api/trash`, plan 011 V3-5). Unlike
- * `useInfiniteLinks`, this is a plain (non-paginated) query — the Trash
- * screen's build brief doesn't call for "load more" chrome, and v3's mock
- * data has no trash pagination UI either; a later slice can upgrade this to
- * `useInfiniteQuery` if the trash list grows large enough to need it, without
- * changing this hook's call sites (same query key family, `['trash', ...]`).
- */
+/** The Trash screen's paged feed (`GET /api/trash`). */
 export function useTrashList(options: { enabled?: boolean } = {}) {
-  return useQuery({
-    queryKey: queryKeys.trash(),
-    queryFn: () => apiGet<TrashResponse>('/api/trash'),
-    // Defaults to enabled (the `/trash` page always wants it). The command
-    // palette passes `enabled: isTrashScope` so opening the palette on a
-    // NON-trash page doesn't eagerly fetch `/api/trash` for a trash-recents
-    // list it isn't even showing yet (perf: palette-open over-fetch).
-    enabled: options.enabled ?? true,
-  });
+  // The command palette passes `enabled: false` outside trash scope, so
+  // opening it elsewhere doesn't fetch a list it isn't showing.
+  return useCursorPages<TrashResponse>(queryKeys.trash(), '/api/trash', options.enabled ?? true);
 }
 
 /**
@@ -1326,13 +1318,14 @@ export function useTrashList(options: { enabled?: boolean } = {}) {
  */
 export function useSearchTrash(q: string) {
   const trimmed = q.trim();
-  return useQuery({
-    queryKey: queryKeys.trashSearch(trimmed),
-    queryFn: () =>
-      apiGet<TrashSearchResponse>(`/api/trash/search?q=${encodeURIComponent(trimmed)}`),
-    enabled: trimmed.length > 0,
-  });
+  return useCursorPages<TrashSearchResponse>(
+    queryKeys.trashSearch(trimmed),
+    `/api/trash/search?q=${encodeURIComponent(trimmed)}`,
+    trimmed.length > 0,
+  );
 }
+
+type TrashInfiniteData = InfiniteData<TrashResponse>;
 
 /**
  * Removes `id` from every cached `trash` query's `links` array — the shared
@@ -1345,15 +1338,18 @@ function removeFromTrashCache(
   queryClient: ReturnType<typeof useQueryClient>,
   id: string,
 ): TrashLinkJson | undefined {
-  const matches = queryClient.getQueriesData<TrashResponse>({ queryKey: queryKeys.trash() });
+  const matches = queryClient.getQueriesData<TrashInfiniteData>({ queryKey: queryKeys.trash() });
   let removed: TrashLinkJson | undefined;
   for (const [queryKey, data] of matches) {
     if (!data) continue;
-    const found = data.links.find((l) => l.id === id);
+    const found = data.pages.flatMap((page) => page.links).find((l) => l.id === id);
     if (found) removed = found;
-    queryClient.setQueryData<TrashResponse>(queryKey, {
+    queryClient.setQueryData<TrashInfiniteData>(queryKey, {
       ...data,
-      links: data.links.filter((l) => l.id !== id),
+      pages: data.pages.map((page) => ({
+        ...page,
+        links: page.links.filter((l) => l.id !== id),
+      })),
     });
   }
   return removed;
@@ -1364,12 +1360,13 @@ function insertIntoTrashCache(
   queryClient: ReturnType<typeof useQueryClient>,
   link: TrashLinkJson,
 ): void {
-  const matches = queryClient.getQueriesData<TrashResponse>({ queryKey: queryKeys.trash() });
+  const matches = queryClient.getQueriesData<TrashInfiniteData>({ queryKey: queryKeys.trash() });
   for (const [queryKey, data] of matches) {
-    if (!data) continue;
-    queryClient.setQueryData<TrashResponse>(queryKey, {
+    const [first, ...rest] = data?.pages ?? [];
+    if (!data || !first) continue;
+    queryClient.setQueryData<TrashInfiniteData>(queryKey, {
       ...data,
-      links: [link, ...data.links],
+      pages: [{ ...first, links: [link, ...first.links] }, ...rest],
     });
   }
 }

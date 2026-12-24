@@ -7,7 +7,7 @@ import {
 } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { apiDelete, apiGet, apiPatch, apiPost } from './client';
-import { hasEnrichingLink, invalidateLinkQueries, queryKeys } from './hooks';
+import { hasEnrichingLink, invalidateLinkQueries, queryKeys, useCursorPages } from './hooks';
 import type {
   FeedPostsResponse,
   FeedResponse,
@@ -57,12 +57,11 @@ export function useFeedPosts(id: string, enabled = true, tab: FeedTab = 'inbox')
 /** Search both Inbox and Archive; an empty query stays disabled. */
 export function useSearchFeedPosts(id: string, query: string) {
   const q = query.trim();
-  return useQuery({
-    queryKey: [...queryKeys.feedPosts(id), 'search', q],
-    queryFn: ({ signal }) =>
-      apiGet<SearchResponse>(`/api/feeds/${id}/search?q=${encodeURIComponent(q)}`, signal),
-    enabled: Boolean(id) && Boolean(q),
-  });
+  return useCursorPages<SearchResponse>(
+    [...queryKeys.feedPosts(id), 'search', q],
+    `/api/feeds/${id}/search?q=${encodeURIComponent(q)}`,
+    Boolean(id) && Boolean(q),
+  );
 }
 
 /** Subscribe and refresh the feed collections. */

@@ -505,6 +505,40 @@ describe('CommandPalette', () => {
     expect(closeUnder).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['the library', '/', '/api/links/search?q=page', 'results'],
+    ['a tag', '/tags/react', '/api/links?tag=react', 'links'],
+    ['Trash', '/trash', '/api/trash/search?q=page', 'results'],
+    ['a feed', '/feeds/f1', '/api/feeds/f1/search?q=page', 'results'],
+  ])(
+    'Show more loads the next page of %s and selects its first row',
+    async (_, route, path, key) => {
+      const first = makeTrashLink({ id: '1', title: 'First page row' });
+      const second = makeTrashLink({ id: '2', title: 'Second page row' });
+      mockFetchByPath({
+        [`${path}&cursor=next`]: { [key]: [second] },
+        [path]: { [key]: [first], nextCursor: 'next' },
+        '/api/tags': { tags: [] },
+        '/api/feeds/f1/posts': { links: [] },
+        '/api/feeds/f1': { feed },
+        '/api/feeds': { feeds: [] },
+      });
+      await renderPalette(route);
+      pressCmdK();
+      if (path.includes('q=page')) {
+        fireEvent.change(screen.getByRole('combobox'), { target: { value: 'page' } });
+      }
+      await screen.findByText('First page row');
+      expect(screen.getByText('Showing the first 1')).toBeDefined();
+      fireEvent.click(optionRowFor('Show more'));
+      await screen.findByText('Second page row');
+      await waitFor(() =>
+        expect(optionRowFor('Second page row').getAttribute('aria-selected')).toBe('true'),
+      );
+      expect(screen.queryByText('Show more')).toBeNull();
+    },
+  );
+
   it('Escape closes the palette', async () => {
     mockFetchByPath({ '/api/tags': { tags: [] }, '/api/links': { links: [] } });
     await renderPalette();

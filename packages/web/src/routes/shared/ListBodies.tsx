@@ -7,40 +7,21 @@ import { useIntersectionPrefetch } from '../../lib/useIntersectionPrefetch';
 import { ErrorState, LoadingState } from './ListStates';
 import type { ListViewState } from './useListView';
 
-/**
- * The normal (non-search) list body: day-grouped rows, the prefetch
- * sentinel, and the "load more" affordance — shared by `LibraryView` (no tag
- * filter) and `TagView` (`useInfiniteLinks(tag)`'s feed). `emptyState` is
- * caller-supplied so each view's empty-state copy stays view-specific while
- * the pagination chrome doesn't get duplicated.
- */
-function LinkListBody({
-  links,
+/** The foot of a paged list: the prefetch sentinel and the "Load more" button. */
+export function LoadMore({
   hasNextPage,
   isFetchingNextPage,
   fetchNextPage,
-  emptyState,
-  plain,
 }: {
-  links: LinkJson[];
   hasNextPage: boolean | undefined;
   isFetchingNextPage: boolean;
   fetchNextPage: () => void;
-  emptyState: ReactNode;
-  plain: boolean;
 }) {
   const canPrefetch = Boolean(hasNextPage) && !isFetchingNextPage;
   const sentinelRef = useIntersectionPrefetch(fetchNextPage, { enabled: canPrefetch });
 
-  if (links.length === 0) return <>{emptyState}</>;
-
-  const groups = plain ? bucketFeedPosts(links) : bucketByDay(links);
   return (
-    <div style={{ flex: 1 }}>
-      {groups.map((group) => (
-        <DayGroup key={group.label} label={group.label} links={group.items} />
-      ))}
-
+    <>
       {/* Prefetch sentinel — sits just above the foot so the observer fires before the user reaches the button. Renders nothing visible. */}
       <div ref={sentinelRef} aria-hidden="true" style={{ height: 1 }} />
 
@@ -74,6 +55,46 @@ function LinkListBody({
           </button>
         </div>
       )}
+    </>
+  );
+}
+
+/**
+ * The normal (non-search) list body: day-grouped rows and the "load more"
+ * foot — shared by `LibraryView` (no tag
+ * filter) and `TagView` (`useInfiniteLinks(tag)`'s feed). `emptyState` is
+ * caller-supplied so each view's empty-state copy stays view-specific while
+ * the pagination chrome doesn't get duplicated.
+ */
+function LinkListBody({
+  links,
+  hasNextPage,
+  isFetchingNextPage,
+  fetchNextPage,
+  emptyState,
+  plain,
+}: {
+  links: LinkJson[];
+  hasNextPage: boolean | undefined;
+  isFetchingNextPage: boolean;
+  fetchNextPage: () => void;
+  emptyState: ReactNode;
+  plain: boolean;
+}) {
+  if (links.length === 0) return <>{emptyState}</>;
+
+  const groups = plain ? bucketFeedPosts(links) : bucketByDay(links);
+  return (
+    <div style={{ flex: 1 }}>
+      {groups.map((group) => (
+        <DayGroup key={group.label} label={group.label} links={group.items} />
+      ))}
+
+      <LoadMore
+        hasNextPage={hasNextPage}
+        isFetchingNextPage={isFetchingNextPage}
+        fetchNextPage={fetchNextPage}
+      />
     </div>
   );
 }

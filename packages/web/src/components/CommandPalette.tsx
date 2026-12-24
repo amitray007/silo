@@ -282,6 +282,45 @@ function PaletteTagRow({ tag }: { tag: TagCount }) {
   );
 }
 
+/** The next page of the list on screen, when the server has one. */
+type PaletteMore = { count: number; fetchNextPage: () => void };
+
+function paletteMore(
+  query:
+    | {
+        hasNextPage: boolean;
+        fetchNextPage: (options: { cancelRefetch: boolean }) => unknown;
+      }
+    | undefined,
+  count: number,
+): PaletteMore | undefined {
+  if (!query?.hasNextPage) return undefined;
+  return { count, fetchNextPage: () => query.fetchNextPage({ cancelRefetch: false }) };
+}
+
+/** Picks the paged query behind the current library, tag, or Trash list. */
+function libraryMore(args: {
+  showTagSuggestions: boolean;
+  isFullyEmpty: boolean;
+  isTrashScope: boolean;
+  hasText: boolean;
+  queries: [
+    ReturnType<typeof useSearchLinks>,
+    ReturnType<typeof useLinksByTag>,
+    ReturnType<typeof useSearchTrash>,
+  ];
+  count: number;
+}): PaletteMore | undefined {
+  if (args.showTagSuggestions || args.isFullyEmpty) return undefined;
+  const [search, tagOnly, trash] = args.queries;
+  if (args.isTrashScope) return paletteMore(trash, args.count);
+  return paletteMore(args.hasText ? search : tagOnly, args.count);
+}
+
+function searchHits<T>(data: { pages: { results: T[] }[] } | undefined): T[] | undefined {
+  return data?.pages.flatMap((page) => page.results);
+}
+
 type CommandPaletteResult =
   | { kind: 'link'; link: PaletteLinkResult }
   | { kind: 'tag'; tag: TagCount }
@@ -301,15 +340,15 @@ function useFeedPaletteResults(scope: PaletteScope, query: string) {
   const search = useSearchFeedPosts(id, query);
   const recent = useFeedPosts(id, !query.trim());
   const hasText = Boolean(query.trim());
-  const links = hasText
-    ? search.data?.results
-    : recent.data?.pages[0]?.links?.slice(0, RECENT_DEFAULT_COUNT);
+  const hits = searchHits(search.data);
+  const links = hasText ? hits : recent.data?.pages[0]?.links?.slice(0, RECENT_DEFAULT_COUNT);
   const results = useStableResults(
     (links ?? []).map((link) => ({ kind: 'link', link })),
     hasText ? search.isPending : recent.isPending,
   );
   return {
     results,
+    more: paletteMore(hasText ? search : undefined, hits?.length ?? 0),
     showTagSuggestions: false,
     isFullyEmpty: !hasText,
     isSearching: hasText && search.isPending && search.isFetching,
@@ -378,6 +417,7 @@ function useLibraryPaletteResults(
   scope: PaletteScope,
 ): {
   results: CommandPaletteResult[];
+  more: PaletteMore | undefined;
   showTagSuggestions: boolean;
   isFullyEmpty: boolean;
   isSearching: boolean;
@@ -435,7 +475,15 @@ function useLibraryPaletteResults(
   const activeSearch = isTrashScope ? trashSearchQuery : searchQuery;
   const isSearching =
     hasText && !showTagSuggestions && activeSearch.isPending && activeSearch.isFetching;
-  return { results, showTagSuggestions, isFullyEmpty, isSearching };
+  const more = libraryMore({
+    showTagSuggestions,
+    isFullyEmpty,
+    isTrashScope,
+    hasText,
+    queries: [searchQuery, tagOnlyQuery, trashSearchQuery],
+    count: linkResults.length,
+  });
+  return { results, more, showTagSuggestions, isFullyEmpty, isSearching };
 }
 
 /**
@@ -538,8 +586,8 @@ function selectScopedResults(args: {
     return {
       linkResults: selectTrashResults({
         hasText: args.trash.hasText,
-        searchResults: args.trash.searchQuery.data?.results,
-        recentResults: args.trash.recentQuery.data?.links?.slice(0, RECENT_DEFAULT_COUNT),
+        searchResults: searchHits(args.trash.searchQuery.data),
+        recentResults: args.trash.recentQuery.data?.pages[0]?.links.slice(0, RECENT_DEFAULT_COUNT),
       }),
       isSettling: selectIsSettling({
         showTagSuggestions: false,
@@ -558,8 +606,8 @@ function selectScopedResults(args: {
       hasText: args.library.hasText,
       hasSettledTag: args.library.hasSettledTag,
       isFullyEmpty: args.isFullyEmpty,
-      searchResults: args.library.searchQuery.data?.results,
-      tagResults: args.library.tagOnlyQuery.data?.links,
+      searchResults: searchHits(args.library.searchQuery.data),
+      tagResults: args.library.tagOnlyQuery.data?.pages.flatMap((page) => page.links),
       recentResults: args.library.recentQuery.data?.links?.slice(0, RECENT_DEFAULT_COUNT),
     }),
     isSettling: selectIsSettling({
@@ -754,6 +802,27 @@ function usePaletteKeyboardHover(
   return [activeValue, setActiveValue];
 }
 
+/** Selects the first row of the page "Show more" asked for, so the selection stays in place. */
+function useShowMore(
+  results: readonly CommandPaletteResult[],
+  query: string,
+  select: (value: string) => void,
+) {
+  const pending = useRef<{ query: string; index: number } | undefined>(undefined);
+  useEffect(() => {
+    const asked = pending.current;
+    const next = asked?.query === query ? results[asked.index] : undefined;
+    if (!next) return;
+    pending.current = undefined;
+    // cmdk selects the first row when the "Show more" row unmounts; select after that.
+    requestAnimationFrame(() => select(resultValue(next)));
+  }, [results, query, select]);
+  return (more: PaletteMore) => {
+    pending.current = { query, index: results.length };
+    more.fetchNextPage();
+  };
+}
+
 function PaletteResultRow({
   result,
   feed,
@@ -794,7 +863,7 @@ function CommandPaletteInner({ palette }: { palette: ReturnType<typeof useComman
   const scope = usePaletteScope();
   const navigate = useNavigate();
   const feed = useFeed(scope.kind === 'feed' ? scope.feedId : '');
-  const { results, showTagSuggestions, isFullyEmpty, isSearching } = usePaletteResults(
+  const { results, more, showTagSuggestions, isFullyEmpty, isSearching } = usePaletteResults(
     parsed,
     parsedDebounced,
     scope,
@@ -811,6 +880,8 @@ function CommandPaletteInner({ palette }: { palette: ReturnType<typeof useComman
     settings?.plugins,
     settings?.hoverPreview === true,
   );
+
+  const showMore = useShowMore(results, palette.debouncedQ, setActiveValue);
 
   // Type-to-refocus (user-requested): "if I'm between navigation and start
   // typing, focus returns to the input — except for the up/down arrows." In
@@ -979,6 +1050,18 @@ function CommandPaletteInner({ palette }: { palette: ReturnType<typeof useComman
                 <PaletteResultRow result={result} feed={feed.data?.feed} />
               </Command.Item>
             ))}
+            {more && (
+              <Command.Item
+                value="more"
+                onSelect={() => showMore(more)}
+                className="silo-palette-row"
+              >
+                <div className="silo-palette-more">
+                  <span>Showing the first {more.count}</span>
+                  <span>Show more</span>
+                </div>
+              </Command.Item>
+            )}
           </Command.List>
 
           <div className="silo-palette-footer">
