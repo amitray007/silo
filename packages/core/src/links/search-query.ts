@@ -3,11 +3,11 @@ import { asc, desc, eq, sql } from 'drizzle-orm';
 import {
   decodeSearchCursor,
   effectiveLimit,
-  encodeSearchCursor,
   hydrateTags,
   type LinkSummary,
   type LinkSummaryWithTags,
   listColumns,
+  nextSearchCursor,
   type PageParams,
 } from './pagination.js';
 import { librarySearchSource } from './search-candidates.js';
@@ -603,7 +603,7 @@ async function toPage(
 ): Promise<SearchRankedPage> {
   const hasMore = rows.length > limit;
   const page_ = hasMore ? rows.slice(0, limit) : rows;
-  const nextCursor = hasMore ? encodeSearchCursor(offset + limit) : undefined;
+  const nextCursor = hasMore ? nextSearchCursor(offset + limit) : undefined;
 
   const hydrated = await hydrateTags(
     db,

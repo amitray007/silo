@@ -3059,4 +3059,24 @@ describeIfPg('links operations (integration)', () => {
     expect(again.id).toBe(first.id);
     expect((await ops.findByCanonicalUrl(url))?.id).toBe(first.id);
   });
+
+  it('adds a note that is only part of an existing one, and skips a repeated note', async () => {
+    const save = (notes: string) =>
+      ops.createLink({ url: 'https://example.com/note-blocks', sourceKind: 'link', notes });
+    await save('read this later');
+    await save('read this');
+    expect((await save('read this')).notes).toBe('read this later\n\nread this');
+  });
+
+  it('saves links that share new tags in opposite orders at the same time', async () => {
+    const saves = Array.from({ length: 20 }, (_, i) => {
+      const names = Array.from({ length: 6 }, (_, n) => `order-${Math.floor(i / 2)}-${n}`);
+      return ops.createLink({
+        url: `https://example.com/tag-order/${i}`,
+        sourceKind: 'link',
+        tags: i % 2 ? names.reverse() : names,
+      });
+    });
+    await expect(Promise.all(saves)).resolves.toHaveLength(20);
+  });
 });

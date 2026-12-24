@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   decodeListCursor,
   decodeReaderCursor,
+  decodeSearchCursor,
   decodeTrashCursor,
   encodeListCursor,
   encodeReaderCursor,
   encodeTrashCursor,
   InvalidCursorError,
+  nextSearchCursor,
 } from './pagination.js';
 
 const id = '00000000-0000-4000-8000-000000000001';
@@ -68,4 +70,10 @@ describe.each(cursors)('$kind cursor timestamps', ({ encode, decode, field }) =>
   ])('preserves every timestamp digit: %s', (timestamp) => {
     expect(decode(encode(timestamp))).toMatchObject({ [field]: timestamp, id });
   });
+});
+
+it('gives no search cursor for a page that would be refused', () => {
+  const last = nextSearchCursor(10_000);
+  expect(last && decodeSearchCursor(last)).toEqual({ offset: 10_000 });
+  expect(nextSearchCursor(10_001)).toBeUndefined();
 });

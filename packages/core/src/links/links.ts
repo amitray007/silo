@@ -138,13 +138,14 @@ export type CreateLinkInput = {
  * Merge policy for `notes` on re-save (documented — plan U4 leaves this to the
  * implementer): APPEND, not replace. A re-save is additive information, not a
  * correction — silently replacing an existing note would destroy what the user
- * wrote. Blank/duplicate notes are skipped; two notes join with a blank line.
+ * wrote. A blank note, or one already there as a whole block, is skipped; two
+ * notes join with a blank line.
  */
 function mergeNotes(existing: string | null, incoming: string | undefined): string | null {
   const trimmedIncoming = incoming?.trim();
   if (!trimmedIncoming) return existing;
   if (!existing) return trimmedIncoming;
-  if (existing.includes(trimmedIncoming)) return existing;
+  if (`\n\n${existing}\n\n`.includes(`\n\n${trimmedIncoming}\n\n`)) return existing;
   return `${existing}\n\n${trimmedIncoming}`;
 }
 
@@ -159,16 +160,13 @@ async function attachTags(
   linkId: string,
   tagNames: ReadonlyArray<string>,
 ): Promise<void> {
-  const trimmed = tagNames.map((name) => name.trim()).filter(Boolean);
-  const seenKeys = new Set<string>();
-  const uniqueNames: string[] = [];
-  for (const name of trimmed) {
+  const byKey = new Map<string, string>();
+  for (const name of tagNames.map((tag) => tag.trim()).filter(Boolean)) {
     const key = normalizeTagKey(name);
-    if (seenKeys.has(key)) continue;
-    seenKeys.add(key);
-    uniqueNames.push(name);
+    if (!byKey.has(key)) byKey.set(key, name);
   }
-  for (const name of uniqueNames) {
+  // One order for every writer, so two captures that share new tags cannot deadlock.
+  for (const [, name] of [...byKey].sort(([a], [b]) => (a < b ? -1 : 1))) {
     await addTagWith(exec, linkId, name);
   }
 }

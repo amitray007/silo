@@ -288,6 +288,11 @@ export function encodeSearchCursor(offset: number): string {
   return encode({ kind: 'search', offset });
 }
 
+/** The cursor for the page at `offset`, or `undefined` where `decodeSearchCursor` would refuse it. */
+export function nextSearchCursor(offset: number): string | undefined {
+  return offset > MAX_OFFSET ? undefined : encodeSearchCursor(offset);
+}
+
 /**
  * Decode + validate a `search` offset cursor. Throws `InvalidCursorError` on
  * any mismatch.
