@@ -26,6 +26,8 @@ export type IngestXOptions = {
 };
 
 const CONCURRENCY = 8;
+/** How many sends happen between two saves of the seen-set. */
+const SAVE_EVERY = 25;
 const PLUGIN = 'x';
 
 type RunSummary = {
@@ -96,40 +98,31 @@ async function scanBookmarks(
   return { toSend, scanned, skippedAlreadySeen, skippedUnmappable };
 }
 
-/**
- * Sends every `toSend` bookmark with bounded concurrency, printing live
- * progress (unless `json`), and returns the run summary plus the ids that
- * actually succeeded (for the caller to persist to the seen-set) and the
- * first 401 encountered (if any). Factored out of `runIngestX` to keep that
- * function's cognitive complexity under the lint's ceiling; this is purely
- * the SEND phase, after the scan has already decided what's pending.
- */
-async function sendBookmarks(
-  client: Client,
-  toSend: PendingBookmark[],
-  summary: RunSummary,
-  json: boolean,
-): Promise<{ newlySeen: Set<string>; firstAuthError: ClientError | undefined }> {
-  const newlySeen = new Set<string>();
-  let firstAuthError: ClientError | undefined;
+type SendErrors = { first?: unknown; auth?: ClientError };
 
+/**
+ * Sends one batch with bounded concurrency, adding each success to `seen`
+ * and recording the first failure. A 401 stops the sends not yet started.
+ */
+async function sendBatch(
+  client: Client,
+  batch: PendingBookmark[],
+  seen: Set<string>,
+  summary: RunSummary,
+  errors: SendErrors,
+  json: boolean,
+): Promise<void> {
   await runWithConcurrency(
-    toSend,
+    batch,
     CONCURRENCY,
     async ({ payload }) => client.ingest(payload),
     (result) => {
       if (result.ok) {
-        // A merge is still a successful, resolved send — the bookmark's
-        // content is confirmed present in silo either way — so both
-        // outcomes add to `newlySeen` (see `IngestXOptions.resend` for the
-        // escape hatch when a previously-seen id needs re-sending). Only
-        // `result.value.deduped === true` counts as a merge; anything else
-        // (a fresh row, or — defensively — a server that omitted the flag)
-        // counts as newly created, so a contract drift over-reports "new"
-        // loudly rather than silently swallowing real creations.
+        // A merge is still a resolved send, so both outcomes are marked seen.
+        // A reply without the flag counts as new, so contract drift shows.
         if (result.value.deduped === true) summary.deduped += 1;
         else summary.created += 1;
-        newlySeen.add(result.item.id);
+        seen.add(result.item.id);
         if (!json) {
           const sent = summary.created + summary.deduped;
           process.stdout.write(`\r${green('ingesting')} ${sent}/${summary.total}…`);
@@ -137,14 +130,41 @@ async function sendBookmarks(
         return;
       }
       summary.failed += 1;
-      if (result.error instanceof ClientError && result.error.status === 401 && !firstAuthError) {
-        firstAuthError = result.error;
+      errors.first ??= result.error;
+      if (result.error instanceof ClientError && result.error.status === 401) {
+        errors.auth ??= result.error;
       }
     },
+    () => errors.auth !== undefined,
   );
+}
 
+/** Sends everything pending, saving the seen-set after each batch so an interrupted run resumes where it stopped. */
+async function sendBookmarks(
+  client: Client,
+  toSend: PendingBookmark[],
+  seen: Set<string>,
+  statePath: string,
+  summary: RunSummary,
+  json: boolean,
+): Promise<SendErrors> {
+  const errors: SendErrors = {};
+  for (let start = 0; start < toSend.length && !errors.auth; start += SAVE_EVERY) {
+    const batch = toSend.slice(start, start + SAVE_EVERY);
+    await sendBatch(client, batch, seen, summary, errors, json);
+    await writeSeenSet(statePath, seen);
+  }
   if (!json) process.stdout.write('\n');
-  return { newlySeen, firstAuthError };
+  return errors;
+}
+
+function printFailure({ first, auth }: SendErrors): void {
+  if (auth) {
+    console.error(`\n${red('Ingest stopped')}: ${auth.hint ?? auth.message}`);
+    return;
+  }
+  const message = first instanceof Error ? first.message : String(first);
+  console.error(`\n${red('First error')}: ${message}`);
 }
 
 /**
@@ -168,6 +188,7 @@ export async function runIngestX(client: Client, options: IngestXOptions): Promi
   } catch (error) {
     if (error instanceof BookmarksFileNotFoundError) {
       console.error(error.message);
+      process.exitCode = 1;
       return;
     }
     throw error;
@@ -194,21 +215,11 @@ export async function runIngestX(client: Client, options: IngestXOptions): Promi
     skippedUnmappable,
     failed: 0,
   };
-  const { newlySeen, firstAuthError } = await sendBookmarks(client, toSend, summary, options.json);
+  const errors = await sendBookmarks(client, toSend, seen, statePath, summary, options.json);
 
-  // Persist the seen-set incrementally-but-atomically: every bookmark that
-  // actually got a successful response is marked seen, EVEN IF the run was
-  // interrupted or some bookmarks failed — this is what makes a killed run
-  // resumable (per the plan): a re-run only re-attempts what didn't succeed
-  // last time, whether that's "never reached" (`toSend` beyond a crash
-  // point) or "reached and failed" (never added to `newlySeen`).
-  if (newlySeen.size > 0) {
-    for (const id of newlySeen) seen.add(id);
-    await writeSeenSet(statePath, seen);
-  }
-
-  if (firstAuthError) {
-    console.error(`\n${red('Ingest stopped')}: ${firstAuthError.hint ?? firstAuthError.message}`);
+  if (summary.failed > 0) {
+    printFailure(errors);
+    process.exitCode = 1;
   }
 
   printSummary(summary, options.json);
