@@ -633,6 +633,79 @@ describe('Librarian streaming', () => {
     if (approved) expect(call).toHaveBeenCalledExactlyOnceWith(name, input, undefined);
     else expect(call).not.toHaveBeenCalled();
   });
+  it('closes unfinished older tool calls without running them', async () => {
+    const call = vi.fn();
+    const names = ['capture_link', 'trash_link', 'get_link'];
+    vi.mocked(resolveAiFeatureCredential).mockResolvedValue(credential);
+    vi.mocked(getLibrarianToolSource).mockReturnValue({
+      list: async () =>
+        names.map((name) => ({ name, description: name, inputSchema: { type: 'object' } })),
+      call,
+    });
+    const model = new MockLanguageModelV4({
+      doStream: async () => ({
+        stream: new ReadableStream({
+          start(c) {
+            c.enqueue({ type: 'text-start', id: 't' });
+            c.enqueue({ type: 'text-delta', id: 't', delta: 'Still here' });
+            c.enqueue({ type: 'text-end', id: 't' });
+            c.close();
+          },
+        }),
+      }),
+    });
+    vi.mocked(languageModelFor).mockReturnValue(model);
+    const ask = (id: string) => ({
+      id,
+      role: 'user' as const,
+      parts: [{ type: 'text' as const, text: 'Hi' }],
+    });
+    const response = await runLibrarian({
+      chatId: 'chat',
+      link: null,
+      messages: [
+        ask('first'),
+        {
+          id: 'stuck',
+          role: 'assistant',
+          parts: [
+            {
+              type: 'tool-capture_link',
+              toolCallId: 'allowed',
+              state: 'approval-responded',
+              input: {},
+              approval: { id: 'a', approved: true },
+            },
+            {
+              type: 'tool-trash_link',
+              toolCallId: 'denied',
+              state: 'approval-responded',
+              input: {},
+              approval: { id: 'd', approved: false },
+            },
+            { type: 'tool-get_link', toolCallId: 'cut', state: 'input-available', input: {} },
+          ],
+          metadata: {},
+        },
+        ask('next'),
+      ],
+    });
+    const body = await response.text();
+    expect(body).toContain('"delta":"here"');
+    expect(body).not.toContain('"type":"error"');
+    expect(call).not.toHaveBeenCalled();
+    expect(vi.mocked(saveChatMessages).mock.calls[0]?.[1]).toContainEqual(
+      expect.objectContaining({
+        id: 'stuck',
+        parts: [
+          expect.objectContaining({ state: 'output-error' }),
+          expect.objectContaining({ state: 'output-denied' }),
+          expect.objectContaining({ state: 'output-error' }),
+        ],
+      }),
+    );
+  });
+
   it('logs a fixed code when the reply cannot be saved', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.mocked(saveChatMessages).mockRejectedValueOnce(new Error('SENTINEL_SECRET'));
