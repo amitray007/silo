@@ -374,3 +374,71 @@ describe('Save to Home on real Postgres', () => {
     expect(await core.saveFeedPost(randomUUID(), row.id)).toEqual({ error: 'not_found' });
   });
 });
+
+describe('Entries that differ only by fragment on real Postgres', () => {
+  const page = () => `https://example.com/changelog-${randomUUID()}`;
+
+  async function subscribe(entries: { url: string; id?: string }[]) {
+    const core = h.mod();
+    const resolved = {
+      feedUrl: `https://example.com/${randomUUID()}.rss`,
+      siteUrl: 'https://example.com',
+      title: 'Changelog',
+      format: 'rss' as const,
+      entries,
+      intervalSeconds: 3600,
+    };
+    core.setFeedResolver(async () => resolved);
+    const result = await core.subscribeFeed({ url: 'https://example.com', syncRecents: true });
+    if ('error' in result) throw new Error(result.error);
+    const feedId = result.feed.id;
+    const posts = async () => (await core.listFeedPosts(feedId)).links;
+    return { feedId, resolved, posts };
+  }
+  const entriesOf = (url: string) =>
+    ['a', 'b'].map((part) => ({ url: `${url}#${part}`, id: `${url}#${part}` }));
+
+  it('shows every entry with a publisher id and saves each one separately', async () => {
+    const core = h.mod();
+    const url = page();
+    const { feedId, posts } = await subscribe(entriesOf(url));
+    const [first, second] = await posts();
+    if (!first || !second) throw new Error('missing posts');
+
+    const saved = savedId(await core.saveFeedPost(feedId, first.id));
+    expect(await core.saveFeedPost(feedId, second.id)).toMatchObject({ outcome: 'created' });
+
+    expect(await core.findSavedUrls([first.url, `${url}#c`])).toEqual([first.url]);
+    expect((await core.findByCanonicalUrl(first.url))?.id).toBe(saved);
+    expect((await core.createLink({ url: first.url, sourceKind: 'link' })).id).toBe(saved);
+  });
+
+  it('matches a Home copy stored without the fragment only for that exact address', async () => {
+    const core = h.mod();
+    const url = page();
+    const home = await core.createLink({ url: `${url}#a`, sourceKind: 'link' });
+    const { feedId, posts } = await subscribe(entriesOf(url));
+    const byUrl = new Map((await posts()).map((post) => [post.url, post.id]));
+
+    expect(await core.saveFeedPost(feedId, byUrl.get(`${url}#a`) ?? '')).toEqual({
+      id: home.id,
+      outcome: 'existing',
+    });
+    expect(await core.saveFeedPost(feedId, byUrl.get(`${url}#b`) ?? '')).toMatchObject({
+      outcome: 'created',
+    });
+  });
+
+  it('does not duplicate a post already stored without its fragment on the next poll', async () => {
+    const url = page();
+    const [entry] = entriesOf(url);
+    if (!entry) throw new Error('missing entry');
+    const { feedId, resolved, posts } = await subscribe([entry]);
+    await h.rawDb().execute(sql`update links set canonical_url = ${url} where feed_id = ${feedId}`);
+
+    await h.rawDb().execute(sql`update feeds set next_poll_at = now() where id = ${feedId}`);
+    await h.mod().pollFeed(feedId, async () => ({ kind: 'modified', feed: resolved }));
+
+    expect(await posts()).toHaveLength(1);
+  });
+});

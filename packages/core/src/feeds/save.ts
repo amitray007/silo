@@ -1,5 +1,6 @@
 import { db, links } from '@silo/db';
-import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { canonicalize } from '../links/canonicalize.js';
 import { enqueueEnrichment } from '../links/enqueue.js';
 import type { Link, Tx } from '../links/executor.js';
 import { bestCaptureStatus, mergeCaptureFields } from '../links/merge-content.js';
@@ -71,6 +72,19 @@ function revivedContent(existing: Link, post: Link) {
   };
 }
 
+/**
+ * Library copies of a post. The url without its fragment names the whole page,
+ * so it counts only when the copy was saved from this exact address.
+ */
+function whereSameAsPost(post: Link) {
+  const { canonical: page } = canonicalize(post.url);
+  const { canonical: entry } = canonicalize(post.url, { keepFragment: true });
+  return or(
+    inArray(links.canonicalUrl, [post.canonicalUrl, entry]),
+    and(eq(links.canonicalUrl, page), eq(links.url, post.url)),
+  );
+}
+
 async function saveWith(
   tx: Tx,
   feedId: string,
@@ -85,8 +99,13 @@ async function saveWith(
   const [existing] = await tx
     .select()
     .from(links)
-    .where(and(isNull(links.feedId), eq(links.canonicalUrl, post.canonicalUrl)))
-    .orderBy(desc(isNull(links.deletedAt)), desc(links.deletedAt), desc(links.id))
+    .where(and(isNull(links.feedId), whereSameAsPost(post)))
+    .orderBy(
+      desc(isNull(links.deletedAt)),
+      desc(eq(links.canonicalUrl, post.canonicalUrl)),
+      desc(links.deletedAt),
+      desc(links.id),
+    )
     .limit(1)
     .for('update');
   let id = existing?.id;

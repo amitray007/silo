@@ -119,7 +119,10 @@ export type CanonicalizeResult = {
  * parsed — the link is still saveable but is neither a safe href nor a dedup
  * key. Only `ok: true` results are safe to render as a link and to dedup on.
  */
-export function canonicalize(rawUrl: string): CanonicalizeResult {
+export function canonicalize(
+  rawUrl: string,
+  { keepFragment = false }: { keepFragment?: boolean } = {},
+): CanonicalizeResult {
   // Bound work on untrusted input before doing any parsing.
   if (rawUrl.length > MAX_URL_LENGTH) {
     return { canonical: rawUrl, ok: false };
@@ -142,7 +145,7 @@ export function canonicalize(rawUrl: string): CanonicalizeResult {
     const canonical = normalizeUrl(url, {
       defaultProtocol: 'https',
       forceHttps: true,
-      stripHash: !ROUTE_FRAGMENT.test(new URL(url).hash),
+      stripHash: !keepFragment && !ROUTE_FRAGMENT.test(new URL(url).hash),
       stripWWW: true,
       removeTrailingSlash: true,
       sortQueryParameters: true,
@@ -153,4 +156,15 @@ export function canonicalize(rawUrl: string): CanonicalizeResult {
   } catch {
     return { canonical: rawUrl, ok: false };
   }
+}
+
+/**
+ * Every canonical value a saved copy of `rawUrl` may be stored under, the one
+ * with its fragment first: a feed post with its own publisher id keeps it.
+ * Empty when the url cannot be canonicalized.
+ */
+export function canonicalForms(rawUrl: string): string[] {
+  const { canonical, ok } = canonicalize(rawUrl);
+  if (!ok) return [];
+  return [...new Set([canonicalize(rawUrl, { keepFragment: true }).canonical, canonical])];
 }

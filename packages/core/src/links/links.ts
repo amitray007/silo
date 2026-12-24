@@ -12,7 +12,7 @@ import { and, desc, eq, inArray, type SQL, sql } from 'drizzle-orm';
 import { READER_VERSION } from '../capture.js';
 import type { FeedEntry } from '../feeds/types.js';
 import { parseStoredReaderPrefs, type ReaderPrefs } from '../settings/reader.js';
-import { canonicalize, captureUrl, InvalidUrlError } from './canonicalize.js';
+import { canonicalForms, canonicalize, captureUrl, InvalidUrlError } from './canonicalize.js';
 import { detectSource } from './detect-source.js';
 import { enqueueEnrichment } from './enqueue.js';
 import type { Executor, Link, Tx } from './executor.js';
@@ -313,13 +313,14 @@ async function lockExistingForDedup(tx: Tx, url: string): Promise<Link | null> {
 }
 
 function dedupQuery(exec: Executor, url: string) {
-  const { canonical, ok } = canonicalize(url);
-  if (!ok) return null;
+  const forms = canonicalForms(url);
+  const [exact] = forms;
+  if (!exact) return null;
   return exec
     .select()
     .from(links)
-    .where(and(eq(links.canonicalUrl, canonical), sql`${links.feedId} is null`))
-    .orderBy(sql`${links.deletedAt} is null desc`)
+    .where(and(inArray(links.canonicalUrl, forms), sql`${links.feedId} is null`))
+    .orderBy(sql`${links.deletedAt} is null desc`, sql`${links.canonicalUrl} = ${exact} desc`)
     .limit(1);
 }
 
@@ -502,12 +503,14 @@ export async function createLink(request: CreateLinkInput): Promise<Link> {
 /** Look up a LIVE row by canonical url. Honors `ok:false` — an unnormalizable/unsafe
  * url never matches (see `createLink` policy notes). */
 export async function findByCanonicalUrl(url: string): Promise<Link | null> {
-  const { canonical, ok } = canonicalize(url);
-  if (!ok) return null;
+  const forms = canonicalForms(url);
+  const [exact] = forms;
+  if (!exact) return null;
   const [row] = await db
     .select()
     .from(links)
-    .where(whereLibrary(eq(links.canonicalUrl, canonical)))
+    .where(whereLibrary(inArray(links.canonicalUrl, forms)))
+    .orderBy(sql`${links.canonicalUrl} = ${exact} desc`)
     .limit(1);
   return row ?? null;
 }
@@ -1675,7 +1678,8 @@ export async function createFeedPost(
   executor?: Tx,
 ): Promise<Link | null> {
   const write = async (tx: Tx) => {
-    const { canonical, ok } = canonicalize(input.url);
+    // A publisher id marks the fragment as naming a separate entry of one page.
+    const { canonical, ok } = canonicalize(input.url, { keepFragment: Boolean(input.id) });
     if (!ok) return null;
     const [inserted] = await tx
       .insert(links)
