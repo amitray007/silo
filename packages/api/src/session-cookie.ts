@@ -1,6 +1,11 @@
-import { SESSION_COOKIE_NAME, SESSION_COOKIE_VALUE, sessionSecret } from '@silo/core';
+import {
+  SESSION_COOKIE_NAME,
+  SESSION_COOKIE_VALUE,
+  SESSION_MAX_AGE_SECONDS,
+  sessionSecret,
+} from '@silo/core';
 import type { Context } from 'hono';
-import { getSignedCookie } from 'hono/cookie';
+import { getSignedCookie, setSignedCookie } from 'hono/cookie';
 
 /** The HTTPS-only cookie used when Silo is embedded cross-site. Keeping this
  * adapter detail here lets the core continue to own only the session secret
@@ -9,6 +14,27 @@ export const EMBEDDED_SESSION_COOKIE_NAME = '__Host-silo_embed_session';
 
 export function isHttpsRequest(c: Context): boolean {
   return new URL(c.req.url).protocol === 'https:' || c.req.header('x-forwarded-proto') === 'https';
+}
+
+export async function setLoginSession(
+  c: Context,
+  secret: string,
+  embedded: boolean,
+): Promise<void> {
+  await setSignedCookie(
+    c,
+    embedded ? EMBEDDED_SESSION_COOKIE_NAME : SESSION_COOKIE_NAME,
+    SESSION_COOKIE_VALUE,
+    secret,
+    {
+      httpOnly: true,
+      sameSite: embedded ? 'None' : 'Lax',
+      path: '/',
+      maxAge: SESSION_MAX_AGE_SECONDS,
+      secure: embedded || isHttpsRequest(c),
+      ...(embedded ? { partitioned: true } : {}),
+    },
+  );
 }
 
 async function hasValidCookie(c: Context, name: string): Promise<boolean> {
@@ -46,4 +72,14 @@ export async function hasValidSessionCookie(c: Context): Promise<boolean> {
     (await hasValidRegularSessionCookie(c)) ||
     (await hasValidCookie(c, EMBEDDED_SESSION_COOKIE_NAME))
   );
+}
+
+/** Restarts the lifetime of a valid session cookie. False when the request has none. */
+export async function renewSessionCookie(c: Context): Promise<boolean> {
+  const secret = sessionSecret();
+  if (!secret) return false;
+  const regular = await hasValidRegularSessionCookie(c);
+  if (!regular && !(await hasValidCookie(c, EMBEDDED_SESSION_COOKIE_NAME))) return false;
+  await setLoginSession(c, secret, !regular);
+  return true;
 }

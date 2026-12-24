@@ -120,6 +120,28 @@ describe('GET /api/auth/check', () => {
     expect(await res.json()).toEqual({ authRequired: true, authenticated: true });
   });
 
+  it.each([
+    ['silo_session', false, 'SameSite=Lax'],
+    ['__Host-silo_embed_session', true, 'SameSite=None'],
+  ])('sets a valid %s cookie again with its own attributes', async (name, embedded, sameSite) => {
+    process.env.SILO_APP_PASSWORD = PASSWORD;
+    const { createApp } = await import('../app.js');
+    const app = createApp();
+    const login = await app.request('https://silo.test/api/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'X-Silo-CSRF': '1' },
+      body: JSON.stringify({ password: PASSWORD, embedded }),
+    });
+    const cookie = login.headers.get('set-cookie')?.split(';')[0] ?? '';
+    const res = await app.request('https://silo.test/api/auth/check', {
+      headers: { Cookie: cookie },
+    });
+    const renewed = res.headers.get('set-cookie') ?? '';
+    expect(renewed.startsWith(`${name}=`)).toBe(true);
+    expect(renewed).toContain(sameSite);
+    expect(renewed).toContain('Max-Age=');
+  });
+
   it('rejects a tampered embedded session cookie', async () => {
     process.env.SILO_APP_PASSWORD = PASSWORD;
     const { createApp } = await import('../app.js');
@@ -129,6 +151,7 @@ describe('GET /api/auth/check', () => {
     });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ authRequired: true, authenticated: false });
+    expect(res.headers.get('set-cookie')).toBeNull();
   });
 
   it('SILO_APP_PASSWORD set, forged/tampered session cookie: 200 { authRequired: true, authenticated: false }', async () => {

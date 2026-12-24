@@ -1,11 +1,14 @@
-import { lazy, Suspense } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { lazy, Suspense, useEffect, useRef } from 'react';
 import { Route, Routes } from 'react-router';
-import { AuthProvider, useAuth } from './auth/AuthContext';
+import { AuthProvider, type AuthState, useAuth } from './auth/AuthContext';
 import { LoginGate } from './auth/LoginGate';
 import { AppFrame } from './components';
 import { ChunkErrorBoundary } from './components/ChunkErrorBoundary';
 import { ReaderLayout } from './components/reader/ReaderLayout';
 import { SegmentTabs } from './components/reader/ReaderSegment';
+import { useOverlayHistory } from './lib/overlayHistory';
+import { useEscapeLayer } from './lib/useEscapeLayer';
 import { LibraryView } from './routes/LibraryView';
 import { NotFoundView } from './routes/NotFoundView';
 import { SettingsView } from './routes/SettingsView';
@@ -116,19 +119,52 @@ function AppRoutes() {
   );
 }
 
+const keepOpen = () => {};
+
+/** The login screen as a modal layer: the app behind it keeps its state and takes no input. */
+function LoginOverlay() {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => ref.current?.showModal(), []);
+  useEscapeLayer(true, keepOpen);
+  useOverlayHistory(true, keepOpen);
+  return (
+    <dialog ref={ref} className="silo-login-overlay" aria-label="Log in again">
+      <LoginGate />
+    </dialog>
+  );
+}
+
+/** Refetches everything once a lost session is back. */
+function useRefetchAfterLogin(state: AuthState) {
+  const queryClient = useQueryClient();
+  const lost = useRef(false);
+  useEffect(() => {
+    if (state === 'needs-login') lost.current = true;
+    else if (lost.current) {
+      lost.current = false;
+      void queryClient.invalidateQueries();
+    }
+  }, [state, queryClient]);
+}
+
 /**
- * Gates `AppRoutes` behind the auth state (plan 030 Unit 3): `'loading'`
- * renders nothing (avoids flashing the login card before the initial
- * `GET /api/auth/check` resolves — see `AuthContext`'s doc comment), `'open'`
- * / `'authed'` render the real app, `'needs-login'` renders `LoginGate`
- * INSTEAD of the routes (no partial app behind it to protect).
+ * Gates `AppRoutes` behind the auth state: `'loading'` renders nothing (avoids
+ * flashing the login card before the first check resolves). Without a session
+ * in this page load, `LoginGate` renders instead of the routes. A session lost
+ * later puts it over the mounted app, so typed text survives.
  */
 function AuthGate() {
-  const { state } = useAuth();
+  const { state, sessionHeld } = useAuth();
+  useRefetchAfterLogin(state);
 
   if (state === 'loading') return null;
-  if (state === 'needs-login') return <LoginGate />;
-  return <AppRoutes />;
+  if (!sessionHeld) return <LoginGate />;
+  return (
+    <>
+      <AppRoutes />
+      {state === 'needs-login' && <LoginOverlay />}
+    </>
+  );
 }
 
 /**
