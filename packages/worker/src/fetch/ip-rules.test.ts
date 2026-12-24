@@ -22,6 +22,8 @@ describe('classifyIp — blocked addresses', () => {
     ['IPv4-mapped IPv6 metadata', '::ffff:169.254.169.254'],
     ['IPv4-mapped IPv6 loopback', '::ffff:127.0.0.1'],
     ['IPv4-mapped IPv6 private', '::ffff:10.0.0.1'],
+    ['IPv4-compatible IPv6 in hex (metadata)', '::a9fe:a9fe'],
+    ['IPv4-compatible IPv6 in hex (private)', '::a00:1'],
     ['multicast IPv4', '224.0.0.1'],
     ['multicast IPv6', 'ff02::1'],
     ['reserved IPv4', '240.0.0.1'],
