@@ -34,27 +34,27 @@ catalog:
   "@types/pg": 8.23.1
   tsx: 4.23.15
   zod: 4.6.7
-  normalize-url: 9.0.1
+  normalize-url: 10.0.0
   undici: 8.12.2
   "ipaddr.js": 2.5.0
   metascraper: 5.58.1
-  metascraper-title: 5.56.2
-  metascraper-description: 5.56.2
-  metascraper-image: 5.56.2
-  metascraper-logo: 5.56.2
-  metascraper-publisher: 5.56.2
-  metascraper-url: 5.56.2
-  jsdom: 30.1.1
+  metascraper-title: 6.0.11
+  metascraper-description: 6.0.11
+  metascraper-image: 6.0.11
+  metascraper-logo: 6.0.11
+  metascraper-publisher: 6.0.11
+  metascraper-url: 6.0.11
+  jsdom: 31.3.0
   "@types/jsdom": 30.0.0
   pg-boss: 12.34.0
   "@modelcontextprotocol/sdk": 1.32.0
-  hono: 4.13.26
+  hono: 5.0.5
   "@hono/node-server": 2.1.6
   cmdk: 1.1.1
   yaml: 2.9.1
   dompurify: 3.5.0
   shiki: 4.5.0
-  mermaid: 12.2.0
+  mermaid: 13.0.0
   temml: 0.14.0
 
 patchedDependencies:
