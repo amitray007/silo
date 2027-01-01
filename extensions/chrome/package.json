@@ -12,12 +12,12 @@
   },
   "devDependencies": {
     "@silo/tsconfig": "workspace:*",
-    "@types/chrome": "0.3.0",
+    "@types/chrome": "0.3.10",
     "@types/jsdom": "catalog:",
     "@types/node": "catalog:",
-    "fake-indexeddb": "^6.2.7",
+    "fake-indexeddb": "^6.2.9",
     "jsdom": "catalog:",
-    "sharp": "^0.35.4",
+    "sharp": "^0.35.6",
     "typescript": "catalog:",
     "vite": "catalog:",
     "vitest": "catalog:"
